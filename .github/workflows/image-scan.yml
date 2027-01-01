@@ -52,18 +52,28 @@ jobs:
         if: steps.released.outputs.yes == 'true'
         run: docker pull "$IMAGE"
 
+      # Everything Grype finds goes to the Security tab, also what has no fix yet.
       - name: Scan the image
         if: steps.released.outputs.yes == 'true'
         id: scan
-        uses: anchore/scan-action@82049099348cd4edcc94d22cafd8f1e9f8493321 # v7.4.3
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ env.IMAGE }}
-          only-fixed: true
+          fail-build: false
           severity-cutoff: high
 
       - name: Upload the results to the Security tab
-        if: always() && steps.scan.outputs.sarif != ''
+        if: steps.released.outputs.yes == 'true'
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
           category: grype-${{ matrix.image }}-${{ matrix.tag }}
+
+      - name: Fail on serious vulnerabilities that have a fix
+        if: steps.released.outputs.yes == 'true'
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ env.IMAGE }}
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
