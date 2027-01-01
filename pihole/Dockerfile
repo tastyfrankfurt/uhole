@@ -14,6 +14,7 @@ ARG PIHOLE_VERSION=2026.12.0
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:74d536b01031e1db25591bbad60e580f3cd971931b0137514156327da6b1ab3b AS base
 
 
+# checkov:skip=CKV_DOCKER_3:Starts as root like upstream, to set capabilities and run scheduled jobs; FTL runs as the pihole user
 FROM base AS source
 
 ARG PIHOLE_VERSION
@@ -37,6 +38,7 @@ COPY chainguard.patch /tmp/chainguard.patch
 #
 # Core and Web keep their git metadata on a branch called "master", because
 # Pi-hole's version check reads the installed versions from it.
+# hadolint ignore=DL3003
 RUN set -eu; \
     clone() { \
         git clone --quiet --depth 1 --branch "$2" "https://github.com/pi-hole/$1.git" "$4"; \
@@ -66,6 +68,7 @@ RUN set -eu; \
 
 # Upstream's release binary. It is statically linked, so it does not depend on
 # the C library of the base image.
+# hadolint ignore=DL4006
 RUN set -eu; \
     case "$TARGETARCH" in \
         amd64) sha256="$FTL_SHA256_AMD64" ;; \
@@ -113,6 +116,7 @@ RUN sed -i 's/=.*//' /etc/apk/world \
 COPY --from=source /out/ /
 
 # Upstream publishes this file without versions, so it cannot be pinned.
+# checkov:skip=CKV_DOCKER_4:Accepted risk, upstream offers no version or checksum for this file
 ADD --chmod=0644 https://ftl.pi-hole.net/macvendor.db /macvendor.db
 
 RUN pihole-FTL -vv && supercronic -test /crontab.txt
@@ -142,6 +146,8 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
 
 EXPOSE 53/tcp 53/udp 67/udp 80/tcp 123/udp 443/tcp
 
+# The port comes from a command, which needs a shell.
+# hadolint ignore=DL3025
 HEALTHCHECK CMD dig -p $(pihole-FTL --config dns.port) +short +norecurse +retry=0 @127.0.0.1 pi.hole || exit 1
 
 ENTRYPOINT ["start.sh"]
@@ -165,6 +171,7 @@ RUN apk add --no-cache \
 
 FROM settings AS debug
 
+# hadolint ignore=DL3067
 COPY --from=debug-build / /
 
 
@@ -172,4 +179,5 @@ COPY --from=debug-build / /
 # image leaves no trace of the removed files in earlier layers.
 FROM settings AS release
 
+# hadolint ignore=DL3067
 COPY --from=slim / /

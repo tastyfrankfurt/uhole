@@ -81,6 +81,23 @@ jobs:
           DEBUG: 1
         run: pihole/test.sh pihole:debug
 
+      # Stops a release that has a high or critical vulnerability with a fix.
+      - name: Scan for vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: pihole:test
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+
+      - name: Scan the debug image for vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: pihole:debug
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+
       - name: Log in to the registry
         if: env.RELEASE == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
