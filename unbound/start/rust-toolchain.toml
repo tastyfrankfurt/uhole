@@ -1,0 +1,5 @@
+# For the checks. The image is built with Chainguard's own Rust package.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

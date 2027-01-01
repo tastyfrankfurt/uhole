@@ -1,0 +1,27 @@
+[package]
+name = "unbound-start"
+description = "Starts Unbound and checks its health, so that the image needs no shell"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/tastyfrankfurt/uhole"
+publish = false
+
+# Only the standard library, so there is nothing here to keep patched.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[profile.release]
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

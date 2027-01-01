@@ -28,7 +28,7 @@ jobs:
       matrix:
         # CodeQL has no Dockerfile or shell support. Add a language here if the
         # repository gains code in one it does support.
-        language: [actions]
+        language: [actions, rust]
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
