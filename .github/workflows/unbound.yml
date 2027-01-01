@@ -20,6 +20,53 @@ env:
   IMAGE: ghcr.io/tastyfrankfurt/unbound
 
 jobs:
+  # The same checks as in tastyfrankfurt/log-sentry.
+  rust:
+    name: Rust checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: unbound/start
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the audit tools
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2.91.15
+        with:
+          tool: cargo-audit,cargo-deny
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # Lints must be fixed, not silenced. clippy.toml relaxes them for tests.
+      - name: Reject silenced lints
+        run: |
+          found=0
+          grep -rPzl --include='*.rs' '#\s*!?\s*\[[^\]]*\b(allow|expect)\s*\(' src && found=1
+          grep -nE '"(allow|expect)"' Cargo.toml && found=1
+          if [ "$found" = 1 ]; then
+            echo "::error::Fix the lint instead of using allow or expect in the files above."
+            exit 1
+          fi
+
+      - name: Unit tests
+        run: cargo test --locked
+
+      - name: Known vulnerabilities
+        run: cargo audit
+
+      - name: Licences and sources
+        run: cargo deny check
+
   # Builds and tests on native runners. For a release it also pushes the tested
   # build, without a tag, for the publish job to pick up.
   build:
@@ -83,6 +130,67 @@ jobs:
           ONLINE: 1
         run: unbound/test.sh unbound:debug unbound:debug
 
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2.91.15
+        with:
+          tool: cargo-audit
+
+      - name: Audit the Rust programs in the image
+        run: |
+          container=$(docker create unbound:test)
+          docker cp "$container:/entrypoint" "$RUNNER_TEMP/entrypoint"
+          docker cp "$container:/usr/local/unbound/sbin/healthcheck" "$RUNNER_TEMP/healthcheck"
+          docker rm "$container"
+          for program in entrypoint healthcheck; do
+            cargo audit bin "$RUNNER_TEMP/$program" 2>&1 | tee "$RUNNER_TEMP/audit.log"
+            grep -q "Found 'cargo auditable' data" "$RUNNER_TEMP/audit.log"
+          done
+
+      - name: Scan the image for vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: unbound:test
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+
+      - name: Scan the debug image for vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: unbound:debug
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
+
+      # Unbound is compiled from source, so the scans above don't see it. All
+      # matches count here, because this data doesn't always say what is fixed.
+      - name: Get the component list of Unbound
+        run: |
+          container=$(docker create unbound:test)
+          docker cp "$container:/usr/share/sbom/unbound.cdx.json" "$RUNNER_TEMP/unbound.cdx.json"
+          docker rm "$container"
+
+      - name: Scan Unbound for vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: ${{ runner.temp }}/unbound.cdx.json
+          severity-cutoff: high
+          output-format: table
+
+      - name: TEMPORARY older version
+        run: sed 's/1\.26\.3/1.26.0/g' "$RUNNER_TEMP/unbound.cdx.json" > "$RUNNER_TEMP/old.cdx.json"
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: ${{ runner.temp }}/old.cdx.json
+          fail-build: false
+          output-format: table
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: ${{ runner.temp }}/old.cdx.json
+          fail-build: false
+          only-fixed: true
+          output-format: table
+
       - name: Log in to the registry
         if: env.RELEASE == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -135,7 +243,7 @@ jobs:
   publish:
     name: Publish
     if: github.event_name == 'push'
-    needs: build
+    needs: [rust, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # One release at a time, so that two tags cannot race for "latest".

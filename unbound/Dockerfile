@@ -18,13 +18,15 @@ RUN sed -i 's/=.*//' /etc/apk/world && apk upgrade --no-cache
 # The startup and health check programs
 FROM wolfi AS start
 
-RUN apk add --no-cache build-base rust
+RUN apk add --no-cache build-base cargo-auditable rust
 
 WORKDIR /src
 COPY start/ ./
-RUN cargo build --release --locked --offline
+# Puts the list of crates in the programs, for cargo audit and image scanners.
+RUN cargo auditable build --release --locked --offline
 
 
+# checkov:skip=CKV_DOCKER_3:Starts as root only to apply UNBOUND_UID and UNBOUND_GID, then drops to them
 FROM wolfi AS build
 
 ARG UNBOUND_VERSION
@@ -53,6 +55,8 @@ COPY keys/ /tmp/keys/
 
 # gpgv trusts only the vendored key it is given, so a good signature can only
 # come from that signer.
+# pipefail is set by the SHELL above, which Hadolint does not recognise.
+# hadolint ignore=DL4006
 RUN for key in nlnetlabs internic; do \
     gpg --batch --dearmor -o "/tmp/keys/$key.gpg" "/tmp/keys/$key.asc"; \
   done && \
@@ -96,6 +100,8 @@ RUN ./configure \
 # Installing with apk keeps the package database that image scanners read.
 COPY --from=base / /rootfs/
 
+# $needed is unquoted because it holds one argument for each library.
+# hadolint ignore=DL4006,SC2086
 RUN needed="$(readelf -d /out/usr/local/unbound/unbound.d/sbin/unbound \
       /out/usr/local/unbound/unbound.d/sbin/unbound-anchor \
       /out/usr/local/unbound/unbound.d/sbin/unbound-control | \
@@ -103,12 +109,12 @@ RUN needed="$(readelf -d /out/usr/local/unbound/unbound.d/sbin/unbound \
   sed -i 's/=.*//' /rootfs/etc/apk/world && \
   # There is no shell in here to run the package manager's ldconfig hook.
   apk upgrade --no-cache --no-commit-hooks --root /rootfs && \
-  # shellcheck disable=SC2086 -- one argument for each library
   apk add --no-cache --no-commit-hooks --root /rootfs tini tzdata $needed && \
   ldconfig -r /rootfs
 
 COPY --from=start /src/target/release/entrypoint /src/target/release/healthcheck /tmp/start/
 
+# hadolint ignore=DL4006
 RUN root=/rootfs/usr/local/unbound && \
   mkdir -p "$root/unbound.d/sbin" "$root/sbin" "$root/conf.d" "$root/certs.d" \
     "$root/zones.d" "$root/log.d" "$root/iana.d" && \
@@ -136,6 +142,26 @@ RUN root=/rootfs/usr/local/unbound && \
 # madnuttah/unbound.
 COPY LICENSE.madnuttah /rootfs/usr/share/licenses/unbound/
 RUN install -m 644 LICENSE /rootfs/usr/share/licenses/unbound/LICENSE
+
+# Unbound is compiled here, so the package database doesn't list it. Scan this
+# file as well as the image to find vulnerabilities in Unbound itself.
+COPY --chmod=644 <<EOF /rootfs/usr/share/sbom/unbound.cdx.json
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "version": 1,
+  "components": [
+    {
+      "bom-ref": "unbound",
+      "type": "application",
+      "name": "unbound",
+      "version": "${UNBOUND_VERSION}",
+      "cpe": "cpe:2.3:a:nlnetlabs:unbound:${UNBOUND_VERSION}:*:*:*:*:*:*:*",
+      "purl": "pkg:generic/unbound@${UNBOUND_VERSION}"
+    }
+  ]
+}
+EOF
 
 COPY --chmod=644 unbound.conf /rootfs/usr/local/unbound/unbound.conf
 RUN chown -R 1000:1000 /rootfs/usr/local/unbound

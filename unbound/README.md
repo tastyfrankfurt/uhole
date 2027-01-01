@@ -105,5 +105,19 @@ ONLINE=1 unbound/test.sh unbound:test unbound:debug
 ONLINE=1 unbound/test.sh unbound:debug unbound:debug
 ```
 
+The programs in `start/` follow the Rust rules of
+[log-sentry](https://github.com/tastyfrankfurt/log-sentry): no `unsafe`, no
+`unwrap`, `expect` or `panic!` outside tests, and no silenced lints. They use
+only the standard library. To check them:
+
+```sh
+cd unbound/start
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+cargo audit
+cargo deny check
+```
+
 `LICENSE.madnuttah` covers the default configuration, which comes from
 madnuttah/unbound.
