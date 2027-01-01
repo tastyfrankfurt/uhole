@@ -35,7 +35,7 @@ and `log.d` next to it are there for files that it includes.
 ## Debug image
 
 Every tag also exists with `-debug` at the end, such as `latest-debug`. It is
-the same Unbound with `dig`, `delv`, `host`, `nslookup`, `tcpdump`, `strace`,
+the same Unbound with a shell, `dig`, `drill`, `delv`, `host`, `nslookup`, `tcpdump`, `strace`,
 `ss`, `ip`, `openssl`, `curl`, `ps`, `bash` and `apk` added. Change the tag in
 your setup, then:
 
@@ -52,7 +52,8 @@ docker run --rm -it --network container:unbound --entrypoint bash \
   ghcr.io/tastyfrankfurt/unbound:latest-debug
 ```
 
-The normal image has `drill`, `unbound-host` and a busybox shell.
+The normal image has no shell, package manager or DNS client, so
+`docker exec -it unbound sh` works only in the debug image.
 
 ## Differences from madnuttah/unbound
 
@@ -60,7 +61,12 @@ The normal image has `drill`, `unbound-host` and a busybox shell.
   publishes no 32-bit packages.
 - **Libraries:** OpenSSL and the other libraries are Chainguard's packages.
   OpenSSL is 4.0, where upstream compiles its own 3.6.
-- **Health check:** built into the image, so Compose needs no `healthcheck`.
+- **No shell:** two small Rust programs in `start/` replace the startup and
+  health check scripts. They read the same variables and configuration.
+- **Health check:** built into the image, so Compose needs no `healthcheck`. If
+  your Compose file has madnuttah's, remove it. Written as plain text it needs a
+  shell, and the container would be reported as unhealthy. This form also works:
+  `test: ["CMD", "/usr/local/unbound/sbin/healthcheck"]`.
 - **User:** the container also starts with `--user`, without any capabilities.
 - **No QUIC variant:** DNS over QUIC is not compiled in.
 
@@ -94,11 +100,10 @@ and `UNBOUND_SHA256` in the `Dockerfile`.
 
 ```sh
 docker build -t unbound:test unbound
-ONLINE=1 unbound/test.sh unbound:test
-
 docker build --target debug -t unbound:debug unbound
-DEBUG=1 ONLINE=1 unbound/test.sh unbound:debug
+ONLINE=1 unbound/test.sh unbound:test unbound:debug
+ONLINE=1 unbound/test.sh unbound:debug unbound:debug
 ```
 
-`LICENSE.madnuttah` covers the configuration and scripts taken from
+`LICENSE.madnuttah` covers the default configuration, which comes from
 madnuttah/unbound.

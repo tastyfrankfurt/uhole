@@ -1,0 +1,18 @@
+[package]
+name = "start"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Starts Unbound and checks its health, so that the image needs no shell. Uses
+# only the standard library.
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

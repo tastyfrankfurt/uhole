@@ -76,13 +76,12 @@ jobs:
       - name: Test
         env:
           ONLINE: 1
-        run: unbound/test.sh unbound:test
+        run: unbound/test.sh unbound:test unbound:debug
 
       - name: Test the debug image
         env:
-          DEBUG: 1
           ONLINE: 1
-        run: unbound/test.sh unbound:debug
+        run: unbound/test.sh unbound:debug unbound:debug
 
       - name: Log in to the registry
         if: env.RELEASE == 'true'
