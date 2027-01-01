@@ -83,8 +83,8 @@ check "compose.yaml with macvlan is valid" docker compose config --quiet
 compose pull --quiet || exit 1
 compose up -d || exit 1
 
-check "the parsers give the expected fields" compose run --rm --no-deps -v "$work/test:/test:ro" --entrypoint vector vector \
-    test /etc/vector/vector.yaml /test/parsers.yaml
+docker cp -q test/parsers.yaml vector:/tmp/parsers.yaml
+check "the parsers give the expected fields" docker exec vector vector test /etc/vector/vector.yaml /tmp/parsers.yaml
 
 # The first start downloads the blocklists, so wait for a name on them.
 blocking() { [ "$(ask +short doubleclick.net 2>/dev/null)" = 0.0.0.0 ]; }
@@ -102,20 +102,26 @@ docker exec pihole pihole-FTL sqlite3 /etc/pihole/gravity.db \
 docker exec pihole pihole reloadlists >/dev/null
 sleep 5
 for name in example.org example.net www.github.com www.wikipedia.org www.python.org \
-    mask.icloud.com does-not-exist.example.com dnssec-failed.org; do
+    mask.icloud.com does-not-exist.nlnetlabs.nl dnssec-failed.org; do
+    ask "$name" >/dev/null
+    # Only the second time does Pi-hole write "(CNAME)".
     ask "$name" >/dev/null
 done
+# Pi-hole checks DNSSEC itself and tells Unbound not to, so ask Unbound directly.
+docker exec pihole dig +tries=1 +time=10 -p 5335 dnssec-failed.org "@$UNBOUND_IP" >/dev/null
 
 check "query" arrives pihole "action = 'query' AND query = 'example.com' AND record_type = 'A' AND src_ip = '127.0.0.1'"
 check "forwarded" arrives pihole "action = 'forwarded' AND upstream = '$UNBOUND_IP#5335'"
 check "reply" arrives pihole "action = 'reply' AND query = 'example.com'"
-check "name that doesn't exist" arrives pihole "action = 'nxdomain' AND query = 'does-not-exist.example.com'"
+check "name that doesn't exist" arrives pihole "action = 'nxdomain' AND query = 'does-not-exist.nlnetlabs.nl'"
 check "blocked by a list" arrives pihole "block_type = 'gravity' AND query = 'doubleclick.net'"
 check "blocked by an exact entry" arrives pihole "block_type = 'exact' AND query = 'example.org'"
 check "blocked by a regex" arrives pihole "block_type = 'regex' AND query = 'example.net'"
 check "alias of a name on a list" arrives pihole "block_type = 'gravity' AND query = 'www.python.org' AND cname = true"
 check "alias of an exact entry" arrives pihole "block_type = 'exact' AND query = 'www.github.com' AND cname = true"
 check "alias of a regex match" arrives pihole "block_type = 'regex' AND query = 'www.wikipedia.org' AND cname = true"
+check "blocked name behind an alias" arrives pihole "action = 'cname_blocked' AND query = 'github.com'"
+check "upstream error" arrives pihole "action = 'upstream_error'"
 check "special domain" arrives pihole "block_type = 'special' AND query = 'mask.icloud.com'"
 check "Unbound query" arrives unbound "log_type = 'query' AND query = 'example.com' AND src_ip = '$PIHOLE_IP'"
 check "Unbound reply" arrives unbound "log_type = 'reply' AND query = 'example.com' AND rcode = 'NOERROR' AND resolve_s >= 0"
@@ -130,7 +136,7 @@ check "Pi-hole starts a new log file" rotated
 ask after-rotation.example.com >/dev/null
 check "lines after Pi-hole's rotation arrive" arrives pihole "action = 'query' AND query = 'after-rotation.example.com'"
 
-sed -n '/^```logrotate/,/^```/{//!p}' "$source/README.md" |
+sed -n '/^ *```logrotate/,/^ *```$/{//!p}' "$source/README.md" |
     sed "s|/path/to/data|$(realpath "$CONFIG_PATH")|; s|UNBOUND_UID|$UNBOUND_UID|; s|LOG_GID|$LOG_GID|" >"$work/logrotate.conf"
 sudo chown root:root "$work/logrotate.conf"
 check "the logrotate example works for unbound.log" sudo logrotate -f -s "$work/logrotate.state" "$work/logrotate.conf"
@@ -145,10 +151,9 @@ sudo sh -c "cat '$CONFIG_PATH'/pihole/logs/pihole.log*" | grep -E 'blocked|denie
 echo "--- lines that the parsers dropped"
 sudo sh -c "cat '$CONFIG_PATH'/vector/*_dropped_*.log" | jq -r .message |
     sed -E 's/^.*(dnsmasq|unbound)\[[0-9:]+\]:? /\1: /' | sort | uniq -c | sort -rn | head -40
-echo "--- Vector and OpenObserve"
+echo "--- Vector"
 docker logs vector 2>&1 | grep -E 'WARN|ERROR' | head -20
 docker exec vector vector --version
-curl -fsS "http://$OPENOBSERVE_IP:5080/config" | jq -r .version
 
 compose ps --all
 echo "$failures failed"

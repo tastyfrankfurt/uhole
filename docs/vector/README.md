@@ -99,8 +99,9 @@ separate device. This has two effects:
 `qtype`, `client` and `reply`.
 
 Pi-hole's `action` is `query`, `forwarded`, `reply`, `cached`, `nxdomain`,
-`blocked`, `dnssec`, `dnssec_validation`, `dnssec_bogus`, `local_hosts` or
-`pihole_hostname`. For `blocked`, `block_type` gives the reason:
+`blocked`, `cname_blocked`, `upstream_error`, `dnssec`, `dnssec_validation`,
+`dnssec_bogus`, `local_hosts` or `pihole_hostname`. For `blocked`, `block_type`
+gives the reason:
 
 | `block_type` | Blocked by |
 | --- | --- |
@@ -110,8 +111,10 @@ Pi-hole's `action` is `query`, `forwarded`, `reply`, `cached`, `nxdomain`,
 | `special` | A Pi-hole setting, such as the one for iCloud Private Relay |
 | `upstream` | The upstream server |
 
-For the first three, `cname` is `true` if the name itself isn't blocked but is
-an alias of a blocked name.
+A name can also be blocked because it is an alias of a blocked name. Pi-hole then
+logs `blocked` for the name that was asked for and `cname_blocked` for the
+blocked name behind it. If the name is asked for again soon after, there is only
+the `blocked` event, with `cname` set to `true`.
 
 This example finds all requests that a device had blocked:
 

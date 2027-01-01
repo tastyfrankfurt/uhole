@@ -48,8 +48,8 @@ transforms:
       }
 
       # "(CNAME)" means that the name was blocked because it is an alias of a
-      # blocked name.
-      parsed, err = parse_regex(.body, r'^(?P<reason>gravity blocked|exactly denied|regex denied)(?P<cname> \(CNAME\))? (?P<domain>\S+) is .+$')
+      # blocked name. Pi-hole adds it only if the same name is asked for again.
+      parsed, err = parse_regex(.body, r'^(?P<reason>gravity blocked|exactly denied|regex denied)(?: \(CNAME\))? (?P<domain>\S+) is .+$')
       if err == null {
         .domain     = parsed.domain
         .action     = "blocked"
@@ -60,7 +60,7 @@ transforms:
         } else {
           "regex"
         }
-        .cname = parsed.cname != null && parsed.cname != ""
+        if contains(.body, " (CNAME) ") { .cname = true }
       }
 
       # Names that Pi-hole blocks by its own settings, such as iCloud Private
@@ -78,6 +78,18 @@ transforms:
           .domain = parsed.domain
           .reply  = parsed.reply
           .action = if parsed.reply == "NXDOMAIN" { "nxdomain" } else { "reply" }
+        }
+
+        # Here the name is the blocked one behind the alias that was asked for.
+        if .reply == "blocked during CNAME inspection" {
+          .action = "cname_blocked"
+        }
+
+        # "reply error is SERVFAIL": the upstream server failed, and the line
+        # doesn't say for which name.
+        if match(.body, r'^reply error is (?:SERVFAIL|REFUSED|FORMERR|not implemented|\d+)(?: |$)') {
+          del(.domain)
+          .action = "upstream_error"
         }
       }
 

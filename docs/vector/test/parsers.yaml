@@ -16,7 +16,7 @@ tests:
               assert_eq!(.block_type, "gravity")
               assert_eq!(.domain, "ads.example.com")
               assert_eq!(.query, "ads.example.com")
-              assert_eq!(.cname, false)
+              assert!(!exists(.cname))
   - name: "pihole: gravity alias"
     inputs:
       - insert_at: parse_pihole
@@ -46,7 +46,7 @@ tests:
               assert_eq!(.action, "blocked")
               assert_eq!(.block_type, "exact")
               assert_eq!(.domain, "example.com")
-              assert_eq!(.cname, false)
+              assert!(!exists(.cname))
   - name: "pihole: exact alias"
     inputs:
       - insert_at: parse_pihole
@@ -76,7 +76,7 @@ tests:
               assert_eq!(.action, "blocked")
               assert_eq!(.block_type, "regex")
               assert_eq!(.domain, "example.com")
-              assert_eq!(.cname, false)
+              assert!(!exists(.cname))
   - name: "pihole: regex alias, refused"
     inputs:
       - insert_at: parse_pihole
@@ -161,6 +161,33 @@ tests:
             source: |
               assert_eq!(.action, "reply")
               assert_eq!(.answer, "192.0.2.80")
+  - name: "pihole: blocked name behind an alias"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: reply example.com is blocked during CNAME inspection"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "cname_blocked")
+              assert_eq!(.domain, "example.com")
+  - name: "pihole: upstream error"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: reply error is SERVFAIL (EDE: DNSSEC bogus)"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "upstream_error")
+              assert_eq!(.answer, "SERVFAIL (EDE: DNSSEC bogus)")
+              assert!(!exists(.query))
   - name: "pihole: name that looks like a block"
     inputs:
       - insert_at: parse_pihole
