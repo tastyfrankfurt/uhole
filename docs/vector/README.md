@@ -100,8 +100,8 @@ separate device. This has two effects:
 
 Pi-hole's `action` is `query`, `forwarded`, `reply`, `cached`, `nxdomain`,
 `blocked`, `cname_blocked`, `upstream_error`, `dnssec`, `dnssec_validation`,
-`dnssec_bogus`, `local_hosts` or `pihole_hostname`. For `blocked`, `block_type`
-gives the reason:
+`dnssec_bogus`, `local_config`, `local_hosts` or `pihole_hostname`. For `blocked`,
+`block_type` gives the reason:
 
 | `block_type` | Blocked by |
 | --- | --- |

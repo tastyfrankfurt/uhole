@@ -102,7 +102,7 @@ docker exec pihole pihole-FTL sqlite3 /etc/pihole/gravity.db \
 docker exec pihole pihole reloadlists >/dev/null
 sleep 5
 for name in example.org example.net www.github.com www.wikipedia.org www.python.org \
-    mask.icloud.com does-not-exist.nlnetlabs.nl dnssec-failed.org; do
+    mask.icloud.com homeassistant does-not-exist.nlnetlabs.nl dnssec-failed.org; do
     ask "$name" >/dev/null
     # Only the second time does Pi-hole write "(CNAME)".
     ask "$name" >/dev/null
@@ -122,6 +122,7 @@ check "alias of an exact entry" arrives pihole "block_type = 'exact' AND query =
 check "alias of a regex match" arrives pihole "block_type = 'regex' AND query = 'www.wikipedia.org' AND cname = true"
 check "blocked name behind an alias" arrives pihole "action = 'cname_blocked' AND query = 'github.com'"
 check "upstream error" arrives pihole "action = 'upstream_error'"
+check "answer from Pi-hole's own settings" arrives pihole "action = 'nxdomain' AND query = 'homeassistant'"
 check "special domain" arrives pihole "block_type = 'special' AND query = 'mask.icloud.com'"
 check "Unbound query" arrives unbound "log_type = 'query' AND query = 'example.com' AND src_ip = '$PIHOLE_IP'"
 check "Unbound reply" arrives unbound "log_type = 'reply' AND query = 'example.com' AND rcode = 'NOERROR' AND resolve_s >= 0"

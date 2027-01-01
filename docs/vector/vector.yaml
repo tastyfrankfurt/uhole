@@ -23,7 +23,7 @@ transforms:
     inputs:
       - pihole_log
     condition: |
-      !match(string(.message) ?? "", r'dnsmasq\[\d+\]: (?:started, version |compile time options: |DNSSEC validation enabled$|configured with trust anchor for |using nameserver |using only locally-known addresses for |read \S+ - \d+ names$|config \S+ is |/etc/hosts \S+ is |exiting on receipt of SIGTERM$)')
+      !match(string(.message) ?? "", r'dnsmasq\[\d+\]: (?:started, version |compile time options: |DNSSEC validation enabled$|configured with trust anchor for |using nameserver |using only locally-known addresses for |read \S+ - \d+ names$|exiting on receipt of SIGTERM$)')
 
   # Keeps "info: validation failure", which means that DNSSEC failed.
   skip_unbound_routine:
@@ -103,13 +103,22 @@ transforms:
         if .reply == "blocked during CNAME inspection" {
           .action = "cname_blocked"
         }
+      }
 
-        # "reply error is SERVFAIL": the upstream server failed, and the line
-        # doesn't say for which name.
-        if match(.body, r'^reply error is (?:SERVFAIL|REFUSED|FORMERR|not implemented|\d+)(?: |$)') {
-          del(.domain)
-          .action = "upstream_error"
-        }
+      # Answers from Pi-hole's own settings and the container's hosts file
+      parsed, err = parse_regex(.body, r'^(?:config|/etc/hosts) (?P<domain>\S+) is (?P<reply>.+)$')
+      if err == null {
+        .domain = parsed.domain
+        .reply  = parsed.reply
+        .action = if parsed.reply == "NXDOMAIN" { "nxdomain" } else { "local_config" }
+      }
+
+      # "reply error is SERVFAIL" means that the upstream server failed, and
+      # "config error is REFUSED" that there is none to ask. Neither line says for
+      # which name.
+      if match(.body, r'^(?:reply|config) error is (?:SERVFAIL|REFUSED|FORMERR|not implemented|\d+)(?: |$)') {
+        del(.domain)
+        .action = "upstream_error"
       }
 
       if starts_with(.body, "cached") {

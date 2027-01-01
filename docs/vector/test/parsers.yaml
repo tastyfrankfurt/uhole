@@ -329,14 +329,6 @@ tests:
           message: "Jan  1 12:00:00 dnsmasq[53]: read /etc/hosts - 9 names"
     no_outputs_from:
       - skip_pihole_routine
-  - name: "pihole: its own answers are skipped"
-    inputs:
-      - insert_at: skip_pihole_routine
-        type: log
-        log_fields:
-          message: "Jan  1 12:00:00 dnsmasq[53]: config local.api.ftl is <TXT>"
-    no_outputs_from:
-      - skip_pihole_routine
   - name: "pihole: unknown lines are kept"
     inputs:
       - insert_at: skip_pihole_routine
@@ -382,3 +374,58 @@ tests:
           message: "Jan 01 12:00:00 unbound[1:0] reply: something else"
     no_outputs_from:
       - parse_unbound
+  - name: "pihole: own answer, no such name"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 13:54:40 dnsmasq[56]: config homeassistant is NXDOMAIN"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.query, "homeassistant")
+              assert_eq!(.answer, "NXDOMAIN")
+              assert_eq!(.action, "nxdomain")
+  - name: "pihole: own answer, address to name"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 13:54:40 dnsmasq[56]: config 7.2.0.192.in-addr.arpa is <PTR>"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.query, "7.2.0.192.in-addr.arpa")
+              assert_eq!(.answer, "<PTR>")
+              assert_eq!(.action, "local_config")
+  - name: "pihole: answer from the hosts file"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 13:54:40 dnsmasq[56]: /etc/hosts 127.0.0.1 is localhost"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.query, "127.0.0.1")
+              assert_eq!(.answer, "localhost")
+              assert_eq!(.action, "local_config")
+  - name: "pihole: no upstream server"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 13:54:40 dnsmasq[56]: config error is REFUSED (EDE: not ready)"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "upstream_error")
+              assert!(!exists(.query))
