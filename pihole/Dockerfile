@@ -104,6 +104,8 @@ RUN apk add --no-cache \
         libcap-utils \
         logrotate \
         ncurses \
+        # Provides getent, which the blocklist update uses to check DNS
+        posix-libc-utils-bin \
         procps \
         psmisc \
         setpriv \
