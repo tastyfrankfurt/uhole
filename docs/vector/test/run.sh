@@ -11,7 +11,7 @@ cp -r "$source/test" "$work"
 cd "$work" || exit 1
 
 failures=0
-compose() { docker compose -f compose.yaml -f test/compose.bridge.yaml "$@"; }
+compose() { docker compose -f compose.yaml -f test/compose.test.yaml "$@"; }
 cleanup() {
     compose down --timeout 5 >/dev/null 2>&1
     sudo rm -rf "$work"
@@ -107,8 +107,8 @@ for name in example.org example.net www.github.com www.wikipedia.org www.python.
     # Only the second time does Pi-hole write "(CNAME)".
     ask "$name" >/dev/null
 done
-# Pi-hole checks DNSSEC itself and tells Unbound not to, so ask Unbound directly.
-docker exec pihole dig +tries=1 +time=10 -p 5335 www.dnssec-failed.org "@$UNBOUND_IP" >/dev/null
+# Pi-hole answers names in test. itself, so ask Unbound directly.
+docker exec pihole dig +tries=1 +time=10 -p 5335 name.broken.test "@$UNBOUND_IP" >/dev/null
 
 check "query" arrives pihole "action = 'query' AND query = 'example.com' AND record_type = 'A' AND src_ip = '127.0.0.1'"
 check "forwarded" arrives pihole "action = 'forwarded' AND upstream = '$UNBOUND_IP#5335'"
@@ -125,7 +125,7 @@ check "upstream error" arrives pihole "action = 'upstream_error'"
 check "special domain" arrives pihole "block_type = 'special' AND query = 'mask.icloud.com'"
 check "Unbound query" arrives unbound "log_type = 'query' AND query = 'example.com' AND src_ip = '$PIHOLE_IP'"
 check "Unbound reply" arrives unbound "log_type = 'reply' AND query = 'example.com' AND rcode = 'NOERROR' AND resolve_s >= 0"
-check "Unbound error" arrives unbound "log_type = 'error' AND query = 'www.dnssec-failed.org' AND rcode = 'SERVFAIL'"
+check "Unbound error" arrives unbound "log_type = 'error' AND query = 'name.broken.test' AND rcode = 'SERVFAIL'"
 
 echo "--- rotation"
 inode() { sudo stat -c %i "$CONFIG_PATH/pihole/logs/pihole.log"; }
@@ -136,14 +136,6 @@ check "Pi-hole starts a new log file" rotated
 ask after-rotation.example.com >/dev/null
 check "lines after Pi-hole's rotation arrive" arrives pihole "action = 'query' AND query = 'after-rotation.example.com'"
 
-echo "DIAG start"; sudo ls -lni "$CONFIG_PATH/unbound/log.d"
-sudo apt-get install -y auditd >/dev/null 2>&1
-sudo auditctl -w "$(realpath "$CONFIG_PATH")/unbound/log.d" -p wa -k gone; sudo auditctl -l
-{ echo "$(realpath "$CONFIG_PATH")/unbound/log.d/unbound.log {"; echo "su 1501 1600"; echo "copytruncate"; echo "}"; } >bad.conf
-sudo chown root:root bad.conf
-sudo logrotate -v -f -s "$work/bad.state" bad.conf
-echo "DIAG after bad su"; sudo ls -lni "$CONFIG_PATH/unbound/log.d"
-sleep 5; echo "DIAG 5s later"; sudo ls -lni "$CONFIG_PATH/unbound/log.d"
 sed -n '/^ *```logrotate/,/^ *```$/{//!p}' "$source/README.md" |
     sed "s|/path/to/data|$(realpath "$CONFIG_PATH")|" >"$work/logrotate.conf"
 sudo chown root:root "$work/logrotate.conf"
@@ -152,7 +144,6 @@ check "unbound.log was copied" sudo test -s "$CONFIG_PATH/unbound/log.d/unbound.
 ask after-truncation.example.com >/dev/null
 check "lines after Unbound's rotation arrive" arrives unbound "log_type = 'query' AND query = 'after-truncation.example.com'"
 
-echo "DIAG end"; sudo ausearch -k gone -i 2>/dev/null | grep -E "type=(SYSCALL|PATH)" | cut -c1-330 | tail -40
 echo "--- files"
 sudo ls -lnR "$CONFIG_PATH/pihole/logs" "$CONFIG_PATH/unbound" "$CONFIG_PATH/vector" | head -60
 echo "--- block lines in pihole.log"
