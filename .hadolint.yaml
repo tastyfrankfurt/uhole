@@ -1,0 +1,6 @@
+# Exceptions that apply to every Dockerfile here. An exception for one
+# instruction belongs next to it, as "# hadolint ignore=<rule>".
+ignored:
+  # Pin versions in apk add: Wolfi removes old package versions from its
+  # repository, so a pinned build would soon stop working.
+  - DL3018

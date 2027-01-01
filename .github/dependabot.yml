@@ -17,3 +17,19 @@ updates:
       - /pihole
     schedule:
       interval: daily
+
+  # Rust crates of Unbound's startup programs. Minor and patch updates arrive
+  # together; major ones separately.
+  - package-ecosystem: cargo
+    directory: /unbound/start
+    schedule:
+      interval: weekly
+    groups:
+      crates:
+        update-types: [minor, patch]
+
+  # Compiler version in rust-toolchain.toml.
+  - package-ecosystem: rust-toolchain
+    directory: /unbound/start
+    schedule:
+      interval: weekly
