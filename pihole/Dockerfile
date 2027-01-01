@@ -100,7 +100,6 @@ RUN sed -i 's/=.*//' /etc/apk/world \
         # Provides getent, which the blocklist update uses to check DNS
         posix-libc-utils-bin \
         setpriv \
-        shadow \
         supercronic \
         tzdata \
     && addgroup -S -g 1000 pihole \
