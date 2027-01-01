@@ -75,14 +75,19 @@ the root hints and root zone against InterNIC's. The keys are in `keys/`.
 
 ## Releasing
 
-Push a git tag made of the image name, the Unbound version and a build number:
+1. Change the `Dockerfile`. For a new Unbound version, update
+   `UNBOUND_VERSION` and `UNBOUND_SHA256`, and set `BUILD_NUMBER` to 0. To
+   release the same version again, for example after a base image update,
+   raise `BUILD_NUMBER`.
+2. To write the release notes yourself, put them in
+   `.github/release-notes/unbound/<version>-r<build number>.md`. Otherwise GitHub
+   writes them from the merged pull requests.
+3. Merge to `main`.
 
-```sh
-git tag unbound/1.26.3-r0
-git push origin unbound/1.26.3-r0
-```
-
-The workflow tests the image on both platforms and publishes:
+Nothing is published if that version and build number already have a git tag.
+Otherwise the workflow tests the image on both platforms, creates the tag,
+such as `unbound/1.26.3-r0`, with a [GitHub
+release](https://github.com/tastyfrankfurt/uhole/releases), and publishes:
 
 | Tag | Moves |
 | --- | --- |
@@ -91,10 +96,6 @@ The workflow tests the image on both platforms and publishes:
 | `latest` | to the newest release |
 
 The debug image gets the same tags with `-debug` at the end.
-
-Raise the build number to rebuild the same Unbound version, for example after a
-base image update. For a new Unbound version, first update `UNBOUND_VERSION`
-and `UNBOUND_SHA256` in the `Dockerfile`.
 
 ## Building locally
 

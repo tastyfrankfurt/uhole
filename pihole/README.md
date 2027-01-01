@@ -58,14 +58,18 @@ docker exec -it pihole bash
 
 ## Releasing
 
-Push a git tag made of the image name, the Pi-hole version and a build number:
+1. Change the `Dockerfile`. For a new Pi-hole version, update the versions,
+   commits and checksums, and set `BUILD_NUMBER` to 0. To release the same
+   version again, for example after a base image update, raise `BUILD_NUMBER`.
+2. To write the release notes yourself, put them in
+   `.github/release-notes/pihole/<version>-r<build number>.md`. Otherwise GitHub
+   writes them from the merged pull requests.
+3. Merge to `main`.
 
-```sh
-git tag pihole/2026.12.0-r0
-git push origin pihole/2026.12.0-r0
-```
-
-The workflow tests the image on both platforms and publishes:
+Nothing is published if that version and build number already have a git tag.
+Otherwise the workflow tests the image on both platforms, creates the tag,
+such as `pihole/2026.12.0-r0`, with a [GitHub
+release](https://github.com/tastyfrankfurt/uhole/releases), and publishes:
 
 | Tag | Moves |
 | --- | --- |
@@ -74,10 +78,6 @@ The workflow tests the image on both platforms and publishes:
 | `latest` | to the newest release |
 
 Each also gets its `-debug` version.
-
-Raise the build number to rebuild the same Pi-hole version, for example after a
-base image update. For a new Pi-hole version, first update the versions, commits
-and checksums in the `Dockerfile`.
 
 ## Building locally
 

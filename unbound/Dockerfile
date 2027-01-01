@@ -3,8 +3,11 @@
 # Unbound on Chainguard. Behaves like madnuttah/unbound: same paths, port,
 # configuration file and environment variables.
 
-# The release workflow checks the git tag against this version.
+# A merge to main that changes this version or the build number releases it.
 ARG UNBOUND_VERSION=1.26.3
+# Counts the releases of this Unbound version. Raise it to release the same
+# version again, and set it back to 0 for a new version.
+ARG BUILD_NUMBER=0
 
 FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:0a108c741a47b38a7c4d5ba28b7cbed0784c003f806a046c2ddd5ca6fdc9bde6 AS base
 
