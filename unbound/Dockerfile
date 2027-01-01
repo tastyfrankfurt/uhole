@@ -123,7 +123,8 @@ COPY --chmod=755 root/ /rootfs/
 RUN chmod 644 /rootfs/usr/local/unbound/unbound.conf && \
   chown -R 1000:1000 /rootfs/usr/local/unbound
 
-FROM scratch
+# Shared by the two images below.
+FROM scratch AS settings
 
 ARG UNBOUND_VERSION
 
@@ -136,8 +137,6 @@ LABEL org.opencontainers.image.title="unbound" \
   org.opencontainers.image.source="https://github.com/tastyfrankfurt/uhole" \
   org.opencontainers.image.licenses="BSD-3-Clause AND MIT"
 
-COPY --from=build /rootfs/ /
-
 EXPOSE 5335/tcp 5335/udp
 
 HEALTHCHECK --interval=60s --timeout=30s --start-period=15s --retries=5 \
@@ -145,3 +144,29 @@ HEALTHCHECK --interval=60s --timeout=30s --start-period=15s --retries=5 \
 
 # Starts as root only to apply UNBOUND_UID and UNBOUND_GID, then drops to them.
 ENTRYPOINT ["/sbin/tini", "--", "/entrypoint"]
+
+
+# The same image plus tools to look into DNS and network problems, and apk to
+# add more: docker build --target debug
+FROM build AS debug-build
+
+RUN apk add --no-cache --root /rootfs \
+    apk-tools \
+    bash \
+    bind-tools \
+    curl \
+    iproute2 \
+    openssl \
+    procps \
+    strace \
+    tcpdump
+
+FROM settings AS debug
+
+COPY --from=debug-build /rootfs/ /
+
+
+# Last, so that it is what a build without --target makes.
+FROM settings AS release
+
+COPY --from=build /rootfs/ /

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Tests a built image: unbound/test.sh IMAGE
+# DEBUG=1 also checks the tools of the debug image.
 # ONLINE=1 also resolves real names, which needs outbound DNS (port 53).
 
 set -eu
@@ -52,6 +53,16 @@ if [ "${ONLINE:-}" = 1 ]; then
     query -D nlnetlabs.nl A | grep -q '^;; flags:.* ad' || fail "nlnetlabs.nl was not validated"
     query dnssec-failed.org A | grep -q 'rcode: SERVFAIL' || fail "a bogus answer was accepted"
     docker exec -e EXTENDED_HEALTHCHECK=true "$name" /usr/local/unbound/sbin/healthcheck.sh || fail "extended healthcheck"
+fi
+
+if [ "${DEBUG:-}" = 1 ]; then
+    echo "== debug tools"
+    docker exec "$name" dig -p 5335 +short localhost @127.0.0.1 | grep -qx '127\.0\.0\.1' || fail "dig"
+    for command in "delv -v" "host -V" "nslookup -version" "tcpdump --version" "strace -V" \
+        "ss -V" "ip -V" "openssl version" "curl --version" "ps --version" "bash --version" "apk --version"; do
+        # shellcheck disable=SC2086 -- the command and its option
+        docker exec "$name" $command >/dev/null 2>&1 || fail "$command"
+    done
 fi
 
 start "UNBOUND_UID and UNBOUND_GID" -e UNBOUND_UID=1234 -e UNBOUND_GID=2345
