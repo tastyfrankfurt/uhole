@@ -1,0 +1,69 @@
+name: Published image scan
+
+# The build workflows scan each image before it is published. This finds
+# vulnerabilities that became known afterwards.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  grype:
+    name: Grype (${{ matrix.image }}:${{ matrix.tag }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [unbound, pihole]
+        tag: [latest, latest-debug]
+    env:
+      IMAGE: ghcr.io/tastyfrankfurt/${{ matrix.image }}:${{ matrix.tag }}
+    steps:
+      - name: Check whether the image has been released
+        id: released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ matrix.image }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$NAME/" --jq length)
+          if [ "$count" -gt 0 ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::$NAME has no release yet, so there is nothing to scan."
+          fi
+
+      - name: Log in to the registry
+        if: steps.released.outputs.yes == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Pull the image
+        if: steps.released.outputs.yes == 'true'
+        run: docker pull "$IMAGE"
+
+      - name: Scan the image
+        if: steps.released.outputs.yes == 'true'
+        id: scan
+        uses: anchore/scan-action@82049099348cd4edcc94d22cafd8f1e9f8493321 # v7.4.3
+        with:
+          image: ${{ env.IMAGE }}
+          only-fixed: true
+          severity-cutoff: high
+
+      - name: Upload the results to the Security tab
+        if: always() && steps.scan.outputs.sarif != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+          category: grype-${{ matrix.image }}-${{ matrix.tag }}
