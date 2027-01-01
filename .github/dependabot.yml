@@ -27,3 +27,9 @@ updates:
     groups:
       crates:
         update-types: [minor, patch]
+
+  # Compiler version in rust-toolchain.toml.
+  - package-ecosystem: rust-toolchain
+    directory: /unbound/start
+    schedule:
+      interval: weekly

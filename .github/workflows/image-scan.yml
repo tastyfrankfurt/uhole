@@ -77,3 +77,38 @@ jobs:
           only-fixed: true
           severity-cutoff: high
           output-format: table
+
+      # Unbound is compiled from source, so the scans above don't see it. The
+      # image carries a component list that names it. This runs also when the
+      # step above fails, so that one finding doesn't hide another.
+      - name: Get the component list of Unbound
+        if: ${{ !cancelled() && steps.released.outputs.yes == 'true' && matrix.image == 'unbound' }}
+        run: |
+          container=$(docker create "$IMAGE")
+          docker cp "$container:/usr/share/sbom/unbound.cdx.json" "$RUNNER_TEMP/unbound.cdx.json"
+          docker rm "$container"
+
+      - name: Scan Unbound
+        if: ${{ !cancelled() && steps.released.outputs.yes == 'true' && matrix.image == 'unbound' }}
+        id: scan-unbound
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: ${{ runner.temp }}/unbound.cdx.json
+          fail-build: false
+          severity-cutoff: high
+
+      - name: Upload the results for Unbound to the Security tab
+        if: ${{ !cancelled() && steps.released.outputs.yes == 'true' && matrix.image == 'unbound' }}
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.scan-unbound.outputs.sarif }}
+          category: grype-unbound-itself-${{ matrix.tag }}
+
+      - name: Fail on serious vulnerabilities in Unbound that have a fix
+        if: ${{ !cancelled() && steps.released.outputs.yes == 'true' && matrix.image == 'unbound' }}
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: ${{ runner.temp }}/unbound.cdx.json
+          only-fixed: true
+          severity-cutoff: high
+          output-format: table
