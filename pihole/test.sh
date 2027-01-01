@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts the given image and checks that Pi-hole works in it.
 # Usage: pihole/test.sh <image>
+# Set DEBUG=1 for the debug image.
 set -uo pipefail
 
 image=${1:?usage: $0 <image>}
@@ -64,15 +65,17 @@ docker run -d --name "$custom" \
 wait_healthy "$default"
 wait_healthy "$custom"
 
+echo "$image: $(docker exec "$default" grep -c ^P: /usr/lib/apk/db/installed) packages, $(docker exec "$default" du -sxm / 2>/dev/null | cut -f1) MB unpacked"
+
 echo "--- default settings"
 check "resolves a normal domain" in_default 'dig +short @127.0.0.1 example.com | grep -E "^[0-9.]+$"'
 check "blocks a domain from the default blocklist" in_default '[ "$(dig +short @127.0.0.1 doubleclick.net)" = 0.0.0.0 ]'
 check "serves the web interface" in_default 'curl -fsSL http://localhost/admin/ | grep -i "pi-hole"'
 check "assigns a random web password" logged "$default" "assigning random password"
-check "FTL runs as the pihole user" in_default 'pgrep -u pihole pihole-FTL'
+check "FTL runs as the pihole user" in_default '[ "$(stat -c %U "/proc/$(pidof pihole-FTL)")" = pihole ]'
 check "FTL has its network capabilities" in_default 'getcap /usr/bin/pihole-FTL | grep cap_net_raw'
 check "FTL binary passes its own checksum" in_default 'pihole-FTL verify'
-check "scheduler is running" in_default 'pgrep supercronic'
+check "scheduler is running" in_default 'pidof supercronic'
 check "logrotate configuration is valid" in_default 'logrotate -d /etc/logrotate.d/pihole'
 check "scheduled blocklist update works" in_default 'cmd=$(grep updateGravity /crontab.txt | sed -E "s/^([^ ]+ +){5}//"); sh -c "$cmd" && grep -i "done" /var/log/pihole/pihole_updateGravity.log'
 check "version check finds the installed versions" in_default 'pihole updatechecker && . /etc/pihole/versions && [[ $CORE_VERSION == v* && $WEB_VERSION == v* && $FTL_VERSION == v* ]]'
@@ -80,11 +83,31 @@ check "version file belongs to the pihole user" in_default '[ "$(stat -c "%a %U"
 check "pihole deny blocks a domain" in_default 'pihole deny example.org && sleep 3 && [ "$(dig +short @127.0.0.1 example.org)" = 0.0.0.0 ]'
 check "health check passes" in_default 'dig -p $(pihole-FTL --config dns.port) +short +norecurse +retry=0 @127.0.0.1 pi.hole'
 
+# Exercises the other commands, and fails if one of them needs a missing tool.
+check "pihole commands find all their tools" in_default '
+    for args in "-v" "status" "disable" "enable" "query doubleclick.net" "allow example.net" \
+        "reloaddns" "reloadlists" "setpassword test" "debug" "logrotate"; do
+        case "$args" in
+            debug) pihole debug </dev/null ;; # without an answer it uploads nothing
+            logrotate) logrotate -f /etc/logrotate.d/pihole ;;
+            *) pihole $args ;;
+        esac
+    done >/tmp/commands.log 2>&1
+    ! grep -iE "command not found|: not found|unrecognized option|invalid option" /tmp/commands.log'
+check "no missing tools at startup" bash -c "! docker logs $default 2>&1 | grep -iE 'command not found|: not found|unrecognized option|invalid option'"
+
 echo "--- custom settings"
 check "PIHOLE_UID and PIHOLE_GID are applied" in_custom '[ "$(id -u pihole):$(id -g pihole)" = 456:457 ]'
 check "FTLCONF_ variables are applied" in_custom 'pihole-FTL --config -q dns.upstreams | grep 9.9.9.9'
 check "web interface moves to the chosen port" in_custom 'curl -fsSL http://localhost:8080/admin/'
-check "ADDITIONAL_PACKAGES are installed" in_custom 'command -v nano'
+if [ -n "${DEBUG:-}" ]; then
+    check "ADDITIONAL_PACKAGES are installed" in_custom 'command -v nano'
+    check "debug tools are present" in_custom 'command -v apk addr2line openssl strace tcpdump && strace -V && tcpdump --version'
+else
+    check "ADDITIONAL_PACKAGES says to use the debug image" logged "$custom" "ADDITIONAL_PACKAGES is ignored"
+    check "package manager is absent" in_custom '! command -v apk'
+    check "package database is kept for scanners" in_custom 'grep -q "^P:git$" /usr/lib/apk/db/installed'
+fi
 check "TZ is applied" in_custom 'date +%Z | grep -E "^CES?T$"'
 check "web password is read from a secret" in_custom 'curl -fsS -d "{\"password\":\"test-password\"}" http://localhost:8080/api/auth | jq -e .session.valid'
 

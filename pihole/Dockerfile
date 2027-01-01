@@ -31,7 +31,7 @@ ARG TARGETARCH
 
 RUN apk add --no-cache coreutils curl git
 
-COPY supercronic.patch /tmp/supercronic.patch
+COPY chainguard.patch /tmp/chainguard.patch
 
 # Everything the final image needs is collected under /out.
 #
@@ -47,7 +47,7 @@ RUN set -eu; \
     clone web "$WEB_VERSION" "$WEB_COMMIT" /out/var/www/html/admin; \
     clone PADD "$PADD_VERSION" "$PADD_COMMIT" /tmp/padd; \
     clone docker-pi-hole "$PIHOLE_VERSION" "$DOCKER_COMMIT" /tmp/docker; \
-    git -C /tmp/docker apply /tmp/supercronic.patch; \
+    git -C /tmp/docker apply /tmp/chainguard.patch; \
     \
     cd /out/etc/.pihole; \
     install -Dm755 -t /out/opt/pihole gravity.sh advanced/Scripts/*.sh advanced/Scripts/COL_TABLE; \
@@ -78,23 +78,16 @@ RUN set -eu; \
     install -Dm755 -t /out/usr/bin /tmp/pihole-FTL
 
 
-FROM base
+# Pi-hole with everything it needs, and still with the package manager.
+FROM base AS pihole
 
-ARG PIHOLE_VERSION
-
-LABEL org.opencontainers.image.title="pihole" \
-      org.opencontainers.image.description="Pi-hole on a Chainguard base" \
-      org.opencontainers.image.source="https://github.com/tastyfrankfurt/uhole" \
-      org.opencontainers.image.version="${PIHOLE_VERSION}"
-
-ENV DNSMASQ_USER=pihole \
-    FTL_CMD=no-daemon
-
-RUN apk add --no-cache \
+# The base image pins its own packages to exact versions. Unpinning them lets
+# them move together with the packages installed here.
+RUN sed -i 's/=.*//' /etc/apk/world \
+    && apk upgrade --no-cache \
+    && apk add --no-cache \
         bash \
-        bash-completion \
         bind-tools \
-        binutils \
         coreutils \
         curl \
         git \
@@ -106,14 +99,10 @@ RUN apk add --no-cache \
         ncurses \
         # Provides getent, which the blocklist update uses to check DNS
         posix-libc-utils-bin \
-        procps \
-        psmisc \
         setpriv \
         shadow \
         supercronic \
         tzdata \
-        unzip \
-        wget \
     && addgroup -S -g 1000 pihole \
     && adduser -S -G pihole -u 1000 pihole \
     # The version check runs as the pihole user, and git refuses to read
@@ -129,8 +118,59 @@ ADD --chmod=0644 https://ftl.pi-hole.net/macvendor.db /macvendor.db
 
 RUN pihole-FTL -vv && supercronic -test /crontab.txt
 
+
+# Removes the package manager. Its database stays, because image scanners read
+# it. wolfi-base is the metapackage that requires apk-tools.
+FROM pihole AS slim
+
+RUN apk del --no-cache wolfi-base apk-tools
+
+
+# Shared by the two images below.
+FROM scratch AS settings
+
+ARG PIHOLE_VERSION
+
+LABEL org.opencontainers.image.title="pihole" \
+      org.opencontainers.image.description="Pi-hole on a Chainguard base" \
+      org.opencontainers.image.source="https://github.com/tastyfrankfurt/uhole" \
+      org.opencontainers.image.version="${PIHOLE_VERSION}"
+
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+    DNSMASQ_USER=pihole \
+    FTL_CMD=no-daemon
+
 EXPOSE 53/tcp 53/udp 67/udp 80/tcp 123/udp 443/tcp
 
 HEALTHCHECK CMD dig -p $(pihole-FTL --config dns.port) +short +norecurse +retry=0 @127.0.0.1 pi.hole || exit 1
 
 ENTRYPOINT ["start.sh"]
+
+
+# The same image plus apk and tools to look into problems:
+# docker build --target debug
+FROM pihole AS debug-build
+
+# binutils lets FTL name the source lines in a crash report.
+RUN apk add --no-cache \
+        bash-completion \
+        binutils \
+        openssl \
+        procps \
+        psmisc \
+        strace \
+        tcpdump \
+        unzip \
+        wget
+
+FROM settings AS debug
+
+COPY --from=debug-build / /
+
+
+# Last, so that it is what a build without --target makes. Copying into an empty
+# image leaves no trace of the removed files in earlier layers.
+FROM settings AS release
+
+COPY --from=slim / /

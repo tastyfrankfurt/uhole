@@ -35,14 +35,26 @@ services:
 - **Scheduled jobs:** these run under
   [supercronic](https://github.com/aptible/supercronic), because Chainguard's
   busybox has no `crond`. The jobs and their times are the same, but there is no
-  `crontab` command. `supercronic.patch` holds the change.
-- **`ADDITIONAL_PACKAGES`:** names refer to Chainguard packages, which can differ
-  from Alpine's.
+  `crontab` command. `chainguard.patch` holds all changes to
+  the upstream scripts.
+- **No package manager:** the image contains only what Pi-hole uses, so
+  `ADDITIONAL_PACKAGES` works only in the debug image. Package names there are
+  Chainguard's, which can differ from Alpine's.
 
 The `pihole-FTL` binary is the one Pi-hole releases, checked against a pinned
 SHA-256. Libraries built into it are updated by Pi-hole releases, not by the
 Chainguard base. As with the upstream image, the container starts as root and
 runs FTL as the `pihole` user.
+
+## Debug image
+
+Every tag also exists with `-debug` added, such as `latest-debug`. It is the same
+Pi-hole plus `apk` and tools such as `strace`, `tcpdump`, `openssl` and `ps` from
+procps. To look into a problem, switch the tag and keep the volume:
+
+```sh
+docker exec -it pihole bash
+```
 
 ## Releasing
 
@@ -61,6 +73,8 @@ The workflow tests the image on both platforms and publishes:
 | `2026.12.0` | to the newest build of that version |
 | `latest` | to the newest release |
 
+Each also gets its `-debug` version.
+
 Raise the build number to rebuild the same Pi-hole version, for example after a
 base image update. For a new Pi-hole version, first update the versions, commits
 and checksums in the `Dockerfile`.
@@ -70,4 +84,7 @@ and checksums in the `Dockerfile`.
 ```sh
 docker build -t pihole:test pihole
 pihole/test.sh pihole:test
+
+docker build -t pihole:debug --target debug pihole
+DEBUG=1 pihole/test.sh pihole:debug
 ```

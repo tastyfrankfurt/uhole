@@ -1,8 +1,20 @@
 diff --git a/src/bash_functions.sh b/src/bash_functions.sh
-index 28c15f1..75c3173 100644
+index 28c15f1..3614e3d 100644
 --- a/src/bash_functions.sh
 +++ b/src/bash_functions.sh
-@@ -80,18 +80,15 @@ install_additional_packages() {
+@@ -64,6 +64,11 @@ set_uid_gid() {
+ 
+ install_additional_packages() {
+     if [ -n "${ADDITIONAL_PACKAGES}" ]; then
++        if ! command -v apk >/dev/null; then
++            echo "  [!] ADDITIONAL_PACKAGES is ignored: this image has no package manager. Use its -debug version instead."
++            echo ""
++            return
++        fi
+         echo "  [i] Additional packages requested: ${ADDITIONAL_PACKAGES}"
+         echo "  [i] Fetching APK repository metadata."
+         if ! apk update; then
+@@ -80,18 +85,15 @@ install_additional_packages() {
  }
  
  start_cron() {
@@ -24,3 +36,16 @@ index 28c15f1..75c3173 100644
      echo ""
  }
  
+diff --git a/src/start.sh b/src/start.sh
+index 29a166c..ecf5b48 100644
+--- a/src/start.sh
++++ b/src/start.sh
+@@ -116,7 +116,7 @@ stop() {
+         echo "  [i] Container stop requested..."
+         echo "  [i] pihole-FTL is running - Attempting to shut it down cleanly"
+         echo ""
+-        killall --signal 15 pihole-FTL
++        killall -15 pihole-FTL
+ 
+         wait $CAPSH_PID
+         FTL_EXIT_CODE=$?
