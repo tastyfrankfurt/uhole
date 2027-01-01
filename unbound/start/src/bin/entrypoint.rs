@@ -61,11 +61,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     unbound.args(["-d", "-c", &format!("{ROOT}/unbound.conf")]);
 
     let process = fs::metadata("/proc/self")?;
-    let (mut uid, mut gid) = (process.uid(), process.gid());
-
-    if uid == 0 && env::var("DISABLE_SET_PERMS").as_deref() != Ok("true") {
-        uid = id_from_env("UNBOUND_UID")?;
-        gid = id_from_env("UNBOUND_GID")?;
+    if process.uid() == 0 && env::var("DISABLE_SET_PERMS").as_deref() != Ok("true") {
+        let uid = id_from_env("UNBOUND_UID")?;
+        let gid = id_from_env("UNBOUND_GID")?;
 
         let root = fs::metadata(ROOT)?;
         if (root.uid(), root.gid()) != (uid, gid) {
@@ -84,7 +82,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     let version = env::var("UNBOUND_VERSION").unwrap_or_default();
-    println!("Unbound {version} on Chainguard, running as {uid}:{gid}");
+    println!("Unbound {version} on Chainguard");
 
     // Updates the DNSSEC root key. The result doesn't matter: unbound-anchor
     // exits with 1 after an update, and without network the present key is used.
