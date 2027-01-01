@@ -127,12 +127,10 @@ SELECT query, block_type FROM "pihole" WHERE action = 'blocked' AND src_ip = '19
 Pi-hole rotates its own log every night. These files grow until you remove them:
 
 - **`unbound/log.d/unbound.log`:** let the host's `logrotate` do it. Put this in
-  `/etc/logrotate.d/unbound-docker`, with the full path of your `CONFIG_PATH`
-  and the numbers from your `.env`:
+  `/etc/logrotate.d/unbound-docker`, with the full path of your `CONFIG_PATH`:
 
   ```logrotate
   /path/to/data/unbound/log.d/unbound.log {
-      su UNBOUND_UID LOG_GID
       daily
       rotate 5
       compress
