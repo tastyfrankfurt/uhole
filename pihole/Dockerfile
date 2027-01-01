@@ -8,8 +8,11 @@
 # against its tag, so a tag that moves upstream fails the build.
 
 # Version of the upstream docker-pi-hole release this image corresponds to.
-# The release workflow checks the git tag against it.
+# A merge to main that changes it or the build number releases it.
 ARG PIHOLE_VERSION=2026.12.0
+# Counts the releases of this Pi-hole version. Raise it to release the same
+# version again, and set it back to 0 for a new version.
+ARG BUILD_NUMBER=0
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:74d536b01031e1db25591bbad60e580f3cd971931b0137514156327da6b1ab3b AS base
 

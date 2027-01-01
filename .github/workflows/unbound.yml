@@ -6,6 +6,7 @@ on:
       - unbound/**
       - .github/workflows/unbound.yml
   push:
+    branches: [main]
     tags:
       - unbound/*
   workflow_dispatch:
@@ -20,9 +21,60 @@ env:
   IMAGE: ghcr.io/tastyfrankfurt/unbound
 
 jobs:
+  # Decides whether this run releases. A push to main does when its version has
+  # no git tag yet. A tag pushed by hand does when it matches the Dockerfile.
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      # Empty when there is nothing to release.
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check whether this version is released
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^ARG UNBOUND_VERSION=//p' unbound/Dockerfile)
+          number=$(sed -n 's/^ARG BUILD_NUMBER=//p' unbound/Dockerfile)
+          tag="unbound/$version-r$number"
+          if [[ ! "$tag" =~ ^unbound/[0-9]+(\.[0-9]+)*-r(0|[1-9][0-9]*)$ ]]; then
+            echo "::error file=unbound/Dockerfile::UNBOUND_VERSION and BUILD_NUMBER give $tag, which is not a valid release"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            echo "The Dockerfile describes $tag. Only main and tags release."
+            exit 0
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            if [ "$GITHUB_REF_NAME" != "$tag" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match $tag from the Dockerfile"
+              exit 1
+            fi
+          else
+            refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
+            released=$(jq --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<< "$refs")
+            if [ "$released" = true ]; then
+              echo "::notice::$tag is already released, so nothing is published."
+              exit 0
+            fi
+          fi
+          echo "Releasing $tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   # The same checks as in tastyfrankfurt/log-sentry.
   rust:
     name: Rust checks
+    needs: version
+    if: github.event_name != 'push' || needs.version.outputs.tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -71,6 +123,8 @@ jobs:
   # build, without a tag, for the publish job to pick up.
   build:
     name: Build and test (${{ matrix.arch }})
+    needs: version
+    if: github.event_name != 'push' || needs.version.outputs.tag != ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -85,21 +139,12 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     env:
-      RELEASE: ${{ github.event_name == 'push' }}
+      RELEASE: ${{ needs.version.outputs.tag != '' }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Check the release tag
-        if: env.RELEASE == 'true'
-        run: |
-          version=$(sed -n 's/^ARG UNBOUND_VERSION=//p' unbound/Dockerfile)
-          if [[ ! "$GITHUB_REF_NAME" =~ ^unbound/[0-9.]+-r[0-9]+$ || "${GITHUB_REF_NAME%-r*}" != "unbound/$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match unbound/$version-r<number>"
-            exit 1
-          fi
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -249,8 +294,8 @@ jobs:
 
   publish:
     name: Publish
-    if: github.event_name == 'push'
-    needs: [rust, build]
+    if: needs.version.outputs.tag != ''
+    needs: [version, rust, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # One release at a time, so that two tags cannot race for "latest".
@@ -259,6 +304,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+      debug-digest: ${{ steps.publish.outputs.debug-digest }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -284,8 +332,15 @@ jobs:
           password: ${{ github.token }}
 
       - name: Publish the tags
+        id: publish
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          build=${GITHUB_REF_NAME#unbound/}
+          # After a merge the tag doesn't exist yet: the release job creates it.
+          # Added to this checkout only, so that it counts as the newest below.
+          git rev-parse --quiet --verify "refs/tags/$TAG" >/dev/null || git tag "$TAG"
+
+          build=${TAG#unbound/}
           version=${build%-r*}
           newest() { git tag --list "$1" | sort -V | tail -n 1; }
 
@@ -297,10 +352,10 @@ jobs:
           done
 
           names=("$build")
-          if [ "$(newest "unbound/$version-r*")" = "$GITHUB_REF_NAME" ]; then
+          if [ "$(newest "unbound/$version-r*")" = "$TAG" ]; then
             names+=("$version")
           fi
-          if [ "$(newest 'unbound/*')" = "$GITHUB_REF_NAME" ]; then
+          if [ "$(newest 'unbound/*')" = "$TAG" ]; then
             names+=(latest)
           fi
 
@@ -321,3 +376,58 @@ jobs:
           }
           publish debug -debug
           publish release ""
+
+          digest() { docker buildx imagetools inspect "$IMAGE:$1" --format '{{json .Manifest}}' | jq -er .digest; }
+          release_digest=$(digest "$build")
+          debug_digest=$(digest "$build-debug")
+          {
+            echo "digest=$release_digest"
+            echo "debug-digest=$debug_digest"
+          } >> "$GITHUB_OUTPUT"
+
+  # Creates the git tag and the GitHub release. Runs last, so that a version
+  # only counts as released once its images are published. A tag created with
+  # the workflow's token does not start this workflow again.
+  release:
+    name: GitHub release
+    if: github.ref == 'refs/heads/main'
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          DEBUG_DIGEST: ${{ needs.publish.outputs.debug-digest }}
+        run: |
+          build=${TAG#unbound/}
+          notes="$RUNNER_TEMP/notes.md"
+          written=".github/release-notes/$TAG.md"
+          generate=()
+          if [ -f "$written" ]; then
+            cat "$written" > "$notes"
+          else
+            generate=(--generate-notes)
+            # Start from this image's previous release, not the other image's.
+            previous=$({ git tag --list 'unbound/*'; echo "$TAG"; } | sort -uV |
+              awk -v tag="$TAG" '$0 == tag { print last; exit } { last = $0 }')
+            if [ -n "$previous" ]; then
+              generate+=(--notes-start-tag "$previous")
+            fi
+          fi
+          printf '%s\n' "" "### Images" "" "\`\`\`" \
+            "$IMAGE:$build@$DIGEST" "$IMAGE:$build-debug@$DEBUG_DIGEST" "\`\`\`" >> "$notes"
+          # The repository has one "Latest" badge for two images, so it is unused.
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Unbound $build" \
+            --latest=false --notes-file "$notes" "${generate[@]}"
