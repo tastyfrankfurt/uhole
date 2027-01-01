@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # Actions used by the workflows in .github/workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Base images in each image's Dockerfile. Checked daily so that patched
+  # base images are picked up quickly.
+  - package-ecosystem: docker
+    directories:
+      - /unbound
+      - /pihole
+    schedule:
+      interval: daily
