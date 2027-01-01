@@ -1,0 +1,305 @@
+# Reads the Pi-hole and Unbound query logs, splits each line into fields and
+# sends the result to OpenObserve.
+data_dir: /var/lib/vector
+
+sources:
+  pihole_log:
+    type: file
+    include:
+      - /var/log/pihole/pihole.log
+    read_from: beginning
+  unbound_log:
+    type: file
+    include:
+      - /var/log/unbound/unbound.log
+    read_from: beginning
+
+transforms:
+  # Removes routine lines that are not about a query, such as those written at
+  # startup. Everything else that a parser can't read ends up in the dropped
+  # files at the end.
+  skip_pihole_routine:
+    type: filter
+    inputs:
+      - pihole_log
+    condition: |
+      !match(string(.message) ?? "", r'dnsmasq\[\d+\]: (?:started, version |compile time options: |DNSSEC validation enabled$|configured with trust anchor for |using nameserver |using only locally-known addresses for |read \S+ - \d+ names$|exiting on receipt of SIGTERM$)')
+
+  # Keeps "info: validation failure", which means that DNSSEC failed.
+  skip_unbound_routine:
+    type: filter
+    inputs:
+      - unbound_log
+    condition: |
+      message = string(.message) ?? ""
+      !match(message, r' unbound\[\d+:\d+\] (?:info|notice): ') || contains(message, " info: validation failure <")
+
+  parse_pihole:
+    type: remap
+    inputs:
+      - skip_pihole_routine
+    drop_on_error: true
+    reroute_dropped: true
+    source: |
+      if !contains(string!(.message), "dnsmasq") {
+        abort
+      }
+
+      .body = replace(string!(.message), r'.*dnsmasq\[\d+\]: ', "")
+
+      if contains(.body, "query[") {
+        parsed, err = parse_regex(.body, r'^(?:dnssec-)?query\[(?P<qtype>[^\]]+)\] (?P<domain>\S+) from (?P<client>\S+)$')
+        if err == null {
+          .qtype  = parsed.qtype
+          .domain = parsed.domain
+          .client = parsed.client
+          .action = "query"
+        }
+        if err != null {
+          parsed, err = parse_regex(.body, r'^dnssec-query\[(?P<qtype>[^\]]+)\] (?P<domain>\S+) to (?P<upstream>\S+)$')
+          if err == null {
+            .qtype    = parsed.qtype
+            .domain   = parsed.domain
+            .upstream = parsed.upstream
+            .action   = "dnssec"
+          }
+        }
+      }
+
+      # "(CNAME)" means that the name was blocked because it is an alias of a
+      # blocked name. Pi-hole adds it only if the same name is asked for again.
+      parsed, err = parse_regex(.body, r'^(?P<reason>gravity blocked|exactly denied|regex denied)(?: \(CNAME\))? (?P<domain>\S+) is .+$')
+      if err == null {
+        .domain     = parsed.domain
+        .action     = "blocked"
+        .block_type = if parsed.reason == "gravity blocked" {
+          "gravity"
+        } else if parsed.reason == "exactly denied" {
+          "exact"
+        } else {
+          "regex"
+        }
+        if contains(.body, " (CNAME) ") { .cname = true }
+      }
+
+      # Names that Pi-hole blocks by its own settings, such as iCloud Private
+      # Relay, and answers that the upstream server had already blocked
+      parsed, err = parse_regex(.body, r'^(?P<reason>Mozilla canary domain|Apple iCloud Private Relay domain|Designated Resolver domain|special domain|blocked upstream with .+) (?P<domain>\S+) is .+$')
+      if err == null {
+        .domain     = parsed.domain
+        .action     = "blocked"
+        .block_type = if starts_with(string!(parsed.reason), "blocked upstream") { "upstream" } else { "special" }
+      }
+
+      if starts_with(.body, "reply") {
+        parsed, err = parse_regex(.body, r'^reply (?P<domain>\S+) is (?P<reply>.+)$')
+        if err == null {
+          .domain = parsed.domain
+          .reply  = parsed.reply
+          .action = if parsed.reply == "NXDOMAIN" { "nxdomain" } else { "reply" }
+        }
+
+        # Here the name is the blocked one behind the alias that was asked for.
+        if .reply == "blocked during CNAME inspection" {
+          .action = "cname_blocked"
+        }
+      }
+
+      # Answers from Pi-hole's own settings and the container's hosts file
+      parsed, err = parse_regex(.body, r'^(?:config|/etc/hosts) (?P<domain>\S+) is (?P<reply>.+)$')
+      if err == null {
+        .domain = parsed.domain
+        .reply  = parsed.reply
+        .action = if parsed.reply == "NXDOMAIN" { "nxdomain" } else { "local_config" }
+      }
+
+      # "reply error is SERVFAIL" means that the upstream server failed, and
+      # "config error is REFUSED" that there is none to ask. Neither line says for
+      # which name.
+      if match(.body, r'^(?:reply|config) error is (?:SERVFAIL|REFUSED|FORMERR|not implemented|\d+)(?: |$)') {
+        del(.domain)
+        .action = "upstream_error"
+      }
+
+      if starts_with(.body, "cached") {
+        parsed, err = parse_regex(.body, r'^cached(?:-stale)? (?P<domain>\S+) is (?P<reply>.+)$')
+        if err == null {
+          .domain = parsed.domain
+          .reply  = parsed.reply
+          .stale  = starts_with(.body, "cached-stale")
+          .action = if parsed.reply == "NXDOMAIN" { "nxdomain" } else { "cached" }
+        }
+      }
+
+      if starts_with(.body, "forwarded") {
+        parsed, err = parse_regex(.body, r'^forwarded (?P<domain>\S+) to (?P<upstream>\S+)$')
+        if err == null {
+          .domain   = parsed.domain
+          .upstream = parsed.upstream
+          .action   = "forwarded"
+        }
+      }
+
+      if starts_with(.body, "validation") {
+        parsed, err = parse_regex(.body, r'^validation (?P<domain>\S+) is (?P<result>BOGUS|INSECURE|SECURE)$')
+        if err == null {
+          .domain = parsed.domain
+          .result = parsed.result
+          .action = if parsed.result == "BOGUS" { "dnssec_bogus" } else { "dnssec_validation" }
+        }
+        if err != null {
+          parsed, err = parse_regex(.body, r'^validation result is (?P<result>BOGUS|INSECURE|SECURE)$')
+          if err == null {
+            .result = parsed.result
+            .action = if parsed.result == "BOGUS" { "dnssec_bogus" } else { "dnssec_validation" }
+          }
+        }
+      }
+
+      if starts_with(.body, "Pi-hole hostname") {
+        parsed, err = parse_regex(.body, r'^Pi-hole hostname (?P<hostname>\S+) is (?P<ip>\S+)$')
+        if err == null {
+          .hostname = parsed.hostname
+          .ip       = parsed.ip
+          .action   = "pihole_hostname"
+        }
+      }
+
+      if contains(.body, "/etc/pihole/hosts/") {
+        parsed, err = parse_regex(.body, r'^/etc/pihole/hosts/\S+ (?P<hostname>\S+) is (?P<ip>\S+)$')
+        if err == null {
+          .hostname = parsed.hostname
+          .ip       = parsed.ip
+          .action   = "local_hosts"
+        }
+      }
+
+      if !exists(.action) {
+        abort
+      }
+
+      # Sigma's names for the same values
+      if exists(.domain) { .query = .domain }
+      if exists(.qtype)  { .record_type = .qtype }
+      if exists(.client) { .src_ip = .client }
+      if exists(.reply)  { .answer = .reply }
+
+      del(.body)
+      del(.message)
+
+  parse_unbound:
+    type: remap
+    inputs:
+      - skip_unbound_routine
+    drop_on_error: true
+    reroute_dropped: true
+    source: |
+      # Lines look like:
+      # Apr 11 15:40:40 unbound[7:0] query: 192.0.2.7 example.com. A IN
+      # Apr 11 15:40:40 unbound[7:0] reply: 192.0.2.7 example.com. A IN NOERROR 0.273997 0 75
+      # Other lines go to the dropped file via abort.
+
+      msg = string(.message) ?? ""
+
+      parsed, err = parse_regex(msg, r'^.+? unbound\[\d+:\d+\] (?P<tag>query|reply|error): (?P<rest>.+)$')
+      if err != null { abort }
+
+      .log_type = parsed.tag
+
+      if parsed.tag == "query" {
+        q, err = parse_regex(parsed.rest, r'^(?P<client>\S+) (?P<domain>\S+) (?P<qtype>\S+) (?P<qclass>\S+)$')
+        if err == null {
+          .client = q.client
+          .domain = q.domain
+          .qtype  = q.qtype
+          .qclass = q.qclass
+        } else {
+          abort
+        }
+      } else if parsed.tag == "reply" {
+        r2, err = parse_regex(parsed.rest, r'^(?P<client>\S+) (?P<domain>\S+) (?P<qtype>\S+) (?P<qclass>\S+) (?P<rcode>\S+) (?P<rtime>\S+) (?P<fromcache>\S+) (?P<respsize>\S+)$')
+        if err == null {
+          .client        = r2.client
+          .domain        = r2.domain
+          .qtype         = r2.qtype
+          .qclass        = r2.qclass
+          .rcode         = r2.rcode
+          .resolve_s     = to_float(r2.rtime) ?? null
+          .from_cache    = r2.fromcache == "1"
+          .response_size = to_int(r2.respsize) ?? null
+        } else {
+          abort
+        }
+      } else if parsed.tag == "error" {
+        e, err = parse_regex(parsed.rest, r'^(?P<rcode>\S+) <(?P<domain>\S+) (?P<qtype>\S+) (?P<qclass>\S+)>: (?P<reason>.+)$')
+        if err == null {
+          .rcode  = e.rcode
+          .domain = e.domain
+          .qtype  = e.qtype
+          .qclass = e.qclass
+          .reason = e.reason
+        } else {
+          # Errors that are not about a query
+          .reason = parsed.rest
+        }
+      }
+
+      # Sigma's names for the same values. Its rules have no dot at the end of
+      # a name, so "query" has none either. "domain" stays as it was.
+      if exists(.domain) {
+        name = to_string(.domain) ?? ""
+        .query = if name == "." { name } else { replace(name, r'\.$', "") }
+      }
+      if exists(.qtype)  { .record_type = .qtype }
+      if exists(.client) { .src_ip = .client }
+
+      del(.message)
+      del(.source_type)
+      del(.file)
+      del(.host)
+
+sinks:
+  openobserve_pihole:
+    type: http
+    inputs:
+      - parse_pihole
+    uri: http://openobserve:5080/api/default/pihole/_multi
+    method: post
+    auth:
+      strategy: basic
+      user: "${ADMIN_EMAIL}"
+      password: "${ADMIN_PASSWORD}"
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+  openobserve_unbound:
+    type: http
+    inputs:
+      - parse_unbound
+    uri: http://openobserve:5080/api/default/unbound/_multi
+    method: post
+    auth:
+      strategy: basic
+      user: "${ADMIN_EMAIL}"
+      password: "${ADMIN_PASSWORD}"
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+
+  # Lines that are not about a query, or that a parser doesn't know
+  pihole_dropped_file:
+    type: file
+    inputs:
+      - parse_pihole.dropped
+    path: /var/lib/vector/pihole_dropped_%Y-%m-%d.log
+    encoding:
+      codec: json
+  unbound_dropped_file:
+    type: file
+    inputs:
+      - parse_unbound.dropped
+    path: /var/lib/vector/unbound_dropped_%Y-%m-%d.log
+    encoding:
+      codec: json

@@ -1,1 +1,6 @@
 /unbound/start/target/
+
+# Your own settings and data for docs/vector
+.env
+/docs/vector/data/
+/docs/vector/unbound.conf

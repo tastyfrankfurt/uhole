@@ -1,0 +1,91 @@
+# Every ${NAME} comes from the .env file next to this file.
+services:
+  unbound:
+    image: ${UNBOUND_IMAGE}
+    container_name: unbound
+    environment:
+      TZ: ${TZ}
+      UNBOUND_UID: ${UNBOUND_UID}
+      UNBOUND_GID: ${LOG_GID}
+      EXTENDED_HEALTHCHECK: "true"
+    volumes:
+      - ./unbound.conf:/usr/local/unbound/unbound.conf:ro
+      - ./unbound-logging.conf:/usr/local/unbound/conf.d/logging.conf:ro
+      - ${CONFIG_PATH}/unbound/log.d:/usr/local/unbound/log.d
+    networks:
+      pihole_lan:
+        ipv4_address: ${UNBOUND_IP}
+    restart: unless-stopped
+
+  pihole:
+    image: ${PIHOLE_IMAGE}
+    container_name: pihole
+    environment:
+      TZ: ${TZ}
+      PIHOLE_UID: ${PIHOLE_UID}
+      PIHOLE_GID: ${LOG_GID}
+      FTLCONF_dns_upstreams: ${UNBOUND_IP}#5335
+      FTLCONF_dns_dnssec: "true"
+      FTLCONF_dns_listeningMode: ALL
+      FTLCONF_webserver_interface_theme: default-dark
+      FTLCONF_webserver_api_password: ${PIHOLE_PASSWORD}
+    volumes:
+      - ${CONFIG_PATH}/pihole/etc:/etc/pihole
+      - ${CONFIG_PATH}/pihole/logs:/var/log/pihole
+    networks:
+      pihole_lan:
+        ipv4_address: ${PIHOLE_IP}
+    depends_on:
+      - unbound
+    restart: unless-stopped
+
+  openobserve:
+    image: ${OPENOBSERVE_IMAGE}
+    container_name: openobserve
+    environment:
+      ZO_DATA_DIR: /data
+      ZO_ROOT_USER_EMAIL: ${ADMIN_EMAIL}
+      ZO_ROOT_USER_PASSWORD: ${ADMIN_PASSWORD}
+    volumes:
+      - ${CONFIG_PATH}/openobserve:/data
+    networks:
+      pihole_lan:
+        ipv4_address: ${OPENOBSERVE_IP}
+    restart: unless-stopped
+
+  vector:
+    image: ${VECTOR_IMAGE}
+    container_name: vector
+    user: "${VECTOR_UID}:${LOG_GID}"
+    environment:
+      # Since version 0.57, Vector fills in ${...} in its configuration only
+      # with this setting.
+      VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION: "true"
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    volumes:
+      - ./vector.yaml:/etc/vector/vector.yaml:ro
+      # Folders, not single files: a mounted file would stay the old one after
+      # Pi-hole rotates its log at midnight.
+      - ${CONFIG_PATH}/pihole/logs:/var/log/pihole:ro
+      - ${CONFIG_PATH}/unbound/log.d:/var/log/unbound:ro
+      - ${CONFIG_PATH}/vector:/var/lib/vector
+    networks:
+      pihole_lan:
+        ipv4_address: ${VECTOR_IP}
+    depends_on:
+      - openobserve
+      - pihole
+      - unbound
+    restart: unless-stopped
+
+networks:
+  # Gives every container its own address on your network
+  pihole_lan:
+    driver: macvlan
+    driver_opts:
+      parent: ${MACVLAN_PARENT}
+    ipam:
+      config:
+        - subnet: ${MACVLAN_SUBNET}
+          gateway: ${MACVLAN_GATEWAY}

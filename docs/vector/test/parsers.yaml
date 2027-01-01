@@ -1,0 +1,431 @@
+# Checks the parsers in ../vector.yaml against sample lines:
+# vector test vector.yaml test/parsers.yaml
+tests:
+  - name: "pihole: gravity"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: gravity blocked ads.example.com is 0.0.0.0"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "blocked")
+              assert_eq!(.block_type, "gravity")
+              assert_eq!(.domain, "ads.example.com")
+              assert_eq!(.query, "ads.example.com")
+              assert!(!exists(.cname))
+  - name: "pihole: gravity alias"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: gravity blocked (CNAME) www.example.com is 0.0.0.0"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "blocked")
+              assert_eq!(.block_type, "gravity")
+              assert_eq!(.domain, "www.example.com")
+              assert_eq!(.cname, true)
+  - name: "pihole: exact"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: exactly denied example.com is ::"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "blocked")
+              assert_eq!(.block_type, "exact")
+              assert_eq!(.domain, "example.com")
+              assert!(!exists(.cname))
+  - name: "pihole: exact alias"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: exactly denied (CNAME) www.example.com is NODATA"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "blocked")
+              assert_eq!(.block_type, "exact")
+              assert_eq!(.domain, "www.example.com")
+              assert_eq!(.cname, true)
+  - name: "pihole: regex"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: regex denied example.com is NXDOMAIN"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "blocked")
+              assert_eq!(.block_type, "regex")
+              assert_eq!(.domain, "example.com")
+              assert!(!exists(.cname))
+  - name: "pihole: regex alias, refused"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: regex denied (CNAME) www.example.com is REFUSED (EDE: blocked)"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "blocked")
+              assert_eq!(.block_type, "regex")
+              assert_eq!(.domain, "www.example.com")
+              assert_eq!(.cname, true)
+  - name: "pihole: special domain"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: Apple iCloud Private Relay domain mask.icloud.com is NXDOMAIN"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "blocked")
+              assert_eq!(.block_type, "special")
+              assert_eq!(.domain, "mask.icloud.com")
+  - name: "pihole: upstream"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: blocked upstream with known address (IPv4) example.com is 0.0.0.0"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "blocked")
+              assert_eq!(.block_type, "upstream")
+              assert_eq!(.domain, "example.com")
+  - name: "pihole: query"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: query[A] example.com from 192.0.2.7"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "query")
+              assert_eq!(.domain, "example.com")
+              assert_eq!(.record_type, "A")
+              assert_eq!(.src_ip, "192.0.2.7")
+  - name: "pihole: forwarded"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: forwarded example.com to 192.0.2.2#5335"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "forwarded")
+              assert_eq!(.upstream, "192.0.2.2#5335")
+  - name: "pihole: reply"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: reply example.com is 192.0.2.80"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "reply")
+              assert_eq!(.answer, "192.0.2.80")
+  - name: "pihole: blocked name behind an alias"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: reply example.com is blocked during CNAME inspection"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "cname_blocked")
+              assert_eq!(.domain, "example.com")
+  - name: "pihole: upstream error"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: reply error is SERVFAIL (EDE: DNSSEC bogus)"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "upstream_error")
+              assert_eq!(.answer, "SERVFAIL (EDE: DNSSEC bogus)")
+              assert!(!exists(.query))
+  - name: "pihole: name that looks like a block"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: reply exactly.denied.example is <CNAME>"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "reply")
+              assert_eq!(.domain, "exactly.denied.example")
+  - name: "unbound: query"
+    inputs:
+      - insert_at: parse_unbound
+        type: log
+        log_fields:
+          message: "Jan 01 12:00:00 unbound[1:0] query: 192.0.2.7 example.com. A IN"
+    outputs:
+      - extract_from: parse_unbound
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.log_type, "query")
+              assert_eq!(.query, "example.com")
+              assert_eq!(.src_ip, "192.0.2.7")
+  - name: "unbound: reply"
+    inputs:
+      - insert_at: parse_unbound
+        type: log
+        log_fields:
+          message: "Jan 01 12:00:00 unbound[1:0] reply: 192.0.2.7 example.com. A IN NOERROR 0.273997 0 75"
+    outputs:
+      - extract_from: parse_unbound
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.log_type, "reply")
+              assert_eq!(.rcode, "NOERROR")
+              assert_eq!(.resolve_s, 0.273997)
+              assert_eq!(.from_cache, false)
+              assert_eq!(.response_size, 75)
+  - name: "unbound: error"
+    inputs:
+      - insert_at: parse_unbound
+        type: log
+        log_fields:
+          message: "Jan 01 12:00:00 unbound[1:0] error: SERVFAIL <example.com. A IN>: all servers failed"
+    outputs:
+      - extract_from: parse_unbound
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.log_type, "error")
+              assert_eq!(.rcode, "SERVFAIL")
+              assert_eq!(.reason, "all servers failed")
+  - name: "pihole: other lines are dropped"
+    inputs:
+      - insert_at: parse_pihole
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: started, version pi-hole-v2.93"
+    no_outputs_from:
+      - parse_pihole
+  - name: "unbound: statistics are skipped"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] info:    0.016384    0.032768 1"
+    no_outputs_from:
+      - skip_unbound_routine
+  - name: "unbound: notices are skipped"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] notice: init module 0: validator"
+    no_outputs_from:
+      - skip_unbound_routine
+  - name: "unbound: startup is skipped"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] info: start of service (unbound 1.26.3)."
+    no_outputs_from:
+      - skip_unbound_routine
+  - name: "unbound: DNSSEC failures are kept"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] info: validation failure <example.com. A IN>: no keys"
+    outputs:
+      - extract_from: skip_unbound_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "unbound: warnings are kept"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] warning: something"
+    outputs:
+      - extract_from: skip_unbound_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "unbound: queries are kept"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] query: 192.0.2.7 notice:example.com. A IN"
+    outputs:
+      - extract_from: skip_unbound_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "pihole: startup is skipped"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: started, version pi-hole-v2.93"
+    no_outputs_from:
+      - skip_pihole_routine
+  - name: "pihole: hosts files are skipped"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: read /etc/hosts - 9 names"
+    no_outputs_from:
+      - skip_pihole_routine
+  - name: "pihole: unknown lines are kept"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: possible DNS-rebind attack detected: example.com"
+    outputs:
+      - extract_from: skip_pihole_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "pihole: queries pass the filter"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: query[A] example.com from 192.0.2.7"
+    outputs:
+      - extract_from: skip_pihole_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "unbound: other errors keep their text"
+    inputs:
+      - insert_at: parse_unbound
+        type: log
+        log_fields:
+          message: "Jan 01 12:00:00 unbound[1:0] error: can't bind socket: Address in use"
+    outputs:
+      - extract_from: parse_unbound
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.log_type, "error")
+              assert_eq!(.reason, "can't bind socket: Address in use")
+  - name: "unbound: unreadable replies are dropped"
+    inputs:
+      - insert_at: parse_unbound
+        type: log
+        log_fields:
+          message: "Jan 01 12:00:00 unbound[1:0] reply: something else"
+    no_outputs_from:
+      - parse_unbound
+  - name: "pihole: own answer, no such name"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 13:54:40 dnsmasq[56]: config homeassistant is NXDOMAIN"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.query, "homeassistant")
+              assert_eq!(.answer, "NXDOMAIN")
+              assert_eq!(.action, "nxdomain")
+  - name: "pihole: own answer, address to name"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 13:54:40 dnsmasq[56]: config 7.2.0.192.in-addr.arpa is <PTR>"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.query, "7.2.0.192.in-addr.arpa")
+              assert_eq!(.answer, "<PTR>")
+              assert_eq!(.action, "local_config")
+  - name: "pihole: answer from the hosts file"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 13:54:40 dnsmasq[56]: /etc/hosts 127.0.0.1 is localhost"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.query, "127.0.0.1")
+              assert_eq!(.answer, "localhost")
+              assert_eq!(.action, "local_config")
+  - name: "pihole: no upstream server"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 13:54:40 dnsmasq[56]: config error is REFUSED (EDE: not ready)"
+    outputs:
+      - extract_from: parse_pihole
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.action, "upstream_error")
+              assert!(!exists(.query))

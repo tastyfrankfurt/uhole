@@ -16,3 +16,6 @@ instead of Alpine, for `linux/amd64` and `linux/arm64`.
 | --- | --- | --- |
 | `ghcr.io/tastyfrankfurt/unbound` | [madnuttah/unbound](https://github.com/madnuttah/unbound-docker) | [unbound/README.md](unbound/README.md) |
 | `ghcr.io/tastyfrankfurt/pihole` | [pihole/pihole](https://github.com/pi-hole/docker-pi-hole) | [pihole/README.md](pihole/README.md) |
+
+To search the query logs of both in OpenObserve, see the
+[Vector example](docs/vector/README.md) for Docker Compose.

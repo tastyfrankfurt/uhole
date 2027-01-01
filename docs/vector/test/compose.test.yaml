@@ -1,0 +1,14 @@
+# Changes to the example for run.sh.
+services:
+  unbound:
+    volumes:
+      - ./test/unbound-broken-zone.conf:/usr/local/unbound/conf.d/broken-zone.conf:ro
+
+networks:
+  # macvlan needs a real network card. A bridge works on any Docker host.
+  pihole_lan: !override
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${MACVLAN_SUBNET}
+          gateway: ${MACVLAN_GATEWAY}
