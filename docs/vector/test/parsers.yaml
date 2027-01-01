@@ -253,3 +253,132 @@ tests:
           message: "Jan  1 12:00:00 dnsmasq[53]: started, version pi-hole-v2.93"
     no_outputs_from:
       - parse_pihole
+  - name: "unbound: statistics are skipped"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] info:    0.016384    0.032768 1"
+    no_outputs_from:
+      - skip_unbound_routine
+  - name: "unbound: notices are skipped"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] notice: init module 0: validator"
+    no_outputs_from:
+      - skip_unbound_routine
+  - name: "unbound: startup is skipped"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] info: start of service (unbound 1.26.3)."
+    no_outputs_from:
+      - skip_unbound_routine
+  - name: "unbound: DNSSEC failures are kept"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] info: validation failure <example.com. A IN>: no keys"
+    outputs:
+      - extract_from: skip_unbound_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "unbound: warnings are kept"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] warning: something"
+    outputs:
+      - extract_from: skip_unbound_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "unbound: queries are kept"
+    inputs:
+      - insert_at: skip_unbound_routine
+        type: log
+        log_fields:
+          message: "Jan 01 13:51:43 unbound[7:0] query: 192.0.2.7 notice:example.com. A IN"
+    outputs:
+      - extract_from: skip_unbound_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "pihole: startup is skipped"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: started, version pi-hole-v2.93"
+    no_outputs_from:
+      - skip_pihole_routine
+  - name: "pihole: hosts files are skipped"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: read /etc/hosts - 9 names"
+    no_outputs_from:
+      - skip_pihole_routine
+  - name: "pihole: its own answers are skipped"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: config local.api.ftl is <TXT>"
+    no_outputs_from:
+      - skip_pihole_routine
+  - name: "pihole: unknown lines are kept"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: possible DNS-rebind attack detected: example.com"
+    outputs:
+      - extract_from: skip_pihole_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "pihole: queries pass the filter"
+    inputs:
+      - insert_at: skip_pihole_routine
+        type: log
+        log_fields:
+          message: "Jan  1 12:00:00 dnsmasq[53]: query[A] example.com from 192.0.2.7"
+    outputs:
+      - extract_from: skip_pihole_routine
+        conditions:
+          - type: vrl
+            source: |
+              assert!(exists(.message))
+  - name: "unbound: other errors keep their text"
+    inputs:
+      - insert_at: parse_unbound
+        type: log
+        log_fields:
+          message: "Jan 01 12:00:00 unbound[1:0] error: can't bind socket: Address in use"
+    outputs:
+      - extract_from: parse_unbound
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.log_type, "error")
+              assert_eq!(.reason, "can't bind socket: Address in use")
+  - name: "unbound: unreadable replies are dropped"
+    inputs:
+      - insert_at: parse_unbound
+        type: log
+        log_fields:
+          message: "Jan 01 12:00:00 unbound[1:0] reply: something else"
+    no_outputs_from:
+      - parse_unbound

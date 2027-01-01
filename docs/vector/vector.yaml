@@ -15,10 +15,29 @@ sources:
     read_from: beginning
 
 transforms:
+  # Removes routine lines that are not about a query, such as those written at
+  # startup. Everything else that a parser can't read ends up in the dropped
+  # files at the end.
+  skip_pihole_routine:
+    type: filter
+    inputs:
+      - pihole_log
+    condition: |
+      !match(string(.message) ?? "", r'dnsmasq\[\d+\]: (?:started, version |compile time options: |DNSSEC validation enabled$|configured with trust anchor for |using nameserver |using only locally-known addresses for |read \S+ - \d+ names$|config \S+ is |/etc/hosts \S+ is |exiting on receipt of SIGTERM$)')
+
+  # Keeps "info: validation failure", which means that DNSSEC failed.
+  skip_unbound_routine:
+    type: filter
+    inputs:
+      - unbound_log
+    condition: |
+      message = string(.message) ?? ""
+      !match(message, r' unbound\[\d+:\d+\] (?:info|notice): ') || contains(message, " info: validation failure <")
+
   parse_pihole:
     type: remap
     inputs:
-      - pihole_log
+      - skip_pihole_routine
     drop_on_error: true
     reroute_dropped: true
     source: |
@@ -162,14 +181,14 @@ transforms:
   parse_unbound:
     type: remap
     inputs:
-      - unbound_log
+      - skip_unbound_routine
     drop_on_error: true
     reroute_dropped: true
     source: |
       # Lines look like:
       # Apr 11 15:40:40 unbound[7:0] query: 192.0.2.7 example.com. A IN
       # Apr 11 15:40:40 unbound[7:0] reply: 192.0.2.7 example.com. A IN NOERROR 0.273997 0 75
-      # Other info/notice lines are dropped via abort.
+      # Other lines go to the dropped file via abort.
 
       msg = string(.message) ?? ""
 
@@ -185,6 +204,8 @@ transforms:
           .domain = q.domain
           .qtype  = q.qtype
           .qclass = q.qclass
+        } else {
+          abort
         }
       } else if parsed.tag == "reply" {
         r2, err = parse_regex(parsed.rest, r'^(?P<client>\S+) (?P<domain>\S+) (?P<qtype>\S+) (?P<qclass>\S+) (?P<rcode>\S+) (?P<rtime>\S+) (?P<fromcache>\S+) (?P<respsize>\S+)$')
@@ -197,6 +218,8 @@ transforms:
           .resolve_s     = to_float(r2.rtime) ?? null
           .from_cache    = r2.fromcache == "1"
           .response_size = to_int(r2.respsize) ?? null
+        } else {
+          abort
         }
       } else if parsed.tag == "error" {
         e, err = parse_regex(parsed.rest, r'^(?P<rcode>\S+) <(?P<domain>\S+) (?P<qtype>\S+) (?P<qclass>\S+)>: (?P<reason>.+)$')
@@ -206,6 +229,9 @@ transforms:
           .qtype  = e.qtype
           .qclass = e.qclass
           .reason = e.reason
+        } else {
+          # Errors that are not about a query
+          .reason = parsed.rest
         }
       }
 

@@ -143,7 +143,8 @@ Pi-hole rotates its own log every night. These files grow until you remove them:
 
   `copytruncate` is needed because Unbound keeps writing to the same file.
 - **`vector/pihole_dropped_*.log` and `vector/unbound_dropped_*.log`:** one file
-  a day with the lines that aren't about a query or that a parser doesn't know.
+  a day with the lines that a parser doesn't know, and Unbound's DNSSEC failures.
+  Routine lines, such as those written at startup, are left out.
   This deletes those older than a week:
 
   ```sh

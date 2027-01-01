@@ -144,6 +144,12 @@ check "unbound.log was copied" sudo test -s "$CONFIG_PATH/unbound/log.d/unbound.
 ask after-truncation.example.com >/dev/null
 check "lines after Unbound's rotation arrive" arrives unbound "log_type = 'query' AND query = 'after-truncation.example.com'"
 
+# dropped <text>: a line with this text is in Vector's files of dropped lines
+dropped() { sudo sh -c "cat '$CONFIG_PATH'/vector/*_dropped_*.log 2>/dev/null" | grep -F -- "$1"; }
+no_routine() { ! dropped "init module" && ! dropped "start of service" && ! dropped "started, version"; }
+check "routine lines are left out" no_routine
+check "a DNSSEC failure is in the dropped lines" retry 30 dropped "validation failure <dnssec-failed.org."
+
 echo "--- files"
 sudo ls -lnR "$CONFIG_PATH/pihole/logs" "$CONFIG_PATH/unbound" "$CONFIG_PATH/vector" | head -60
 echo "--- block lines in pihole.log"
