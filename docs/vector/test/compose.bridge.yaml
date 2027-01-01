@@ -1,0 +1,9 @@
+# Replaces the macvlan network, which needs a real network card, so that the
+# example runs on any Docker host. Used by run.sh.
+networks:
+  pihole_lan: !override
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${MACVLAN_SUBNET}
+          gateway: ${MACVLAN_GATEWAY}

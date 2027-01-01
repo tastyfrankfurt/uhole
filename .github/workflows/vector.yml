@@ -1,0 +1,32 @@
+name: Vector example
+
+on:
+  pull_request:
+    paths:
+      - docs/vector/**
+      - unbound/unbound.conf
+      - .github/workflows/vector.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Runs the example in docs/vector with the published images.
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the example
+        run: docs/vector/test/run.sh

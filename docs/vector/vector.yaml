@@ -47,13 +47,29 @@ transforms:
         }
       }
 
-      if contains(.body, "gravity blocked") {
-        parsed, err = parse_regex(.body, r'^gravity blocked (?P<domain>\S+) is \S+$')
-        if err == null {
-          .domain     = parsed.domain
-          .action     = "blocked"
-          .block_type = "gravity"
+      # "(CNAME)" means that the name was blocked because it is an alias of a
+      # blocked name.
+      parsed, err = parse_regex(.body, r'^(?P<reason>gravity blocked|exactly denied|regex denied)(?P<cname> \(CNAME\))? (?P<domain>\S+) is .+$')
+      if err == null {
+        .domain     = parsed.domain
+        .action     = "blocked"
+        .block_type = if parsed.reason == "gravity blocked" {
+          "gravity"
+        } else if parsed.reason == "exactly denied" {
+          "exact"
+        } else {
+          "regex"
         }
+        .cname = parsed.cname != null && parsed.cname != ""
+      }
+
+      # Names that Pi-hole blocks by its own settings, such as iCloud Private
+      # Relay, and answers that the upstream server had already blocked
+      parsed, err = parse_regex(.body, r'^(?P<reason>Mozilla canary domain|Apple iCloud Private Relay domain|Designated Resolver domain|special domain|blocked upstream with .+) (?P<domain>\S+) is .+$')
+      if err == null {
+        .domain     = parsed.domain
+        .action     = "blocked"
+        .block_type = if starts_with(string!(parsed.reason), "blocked upstream") { "upstream" } else { "special" }
       }
 
       if starts_with(.body, "reply") {
