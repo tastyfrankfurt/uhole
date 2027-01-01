@@ -7,8 +7,9 @@ use std::error::Error;
 use std::fs::{self, File};
 use std::io::Read;
 use std::net::{Ipv4Addr, UdpSocket};
-use std::process::{Command, ExitCode};
-use std::time::Duration;
+use std::process::{Command, ExitCode, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const ROOT: &str = "/usr/local/unbound";
 
@@ -32,15 +33,49 @@ fn one_line(stats: &str) -> String {
     totals.join(",") + "\n"
 }
 
-fn write_stats() -> Result<(), Box<dyn Error>> {
-    let output = Command::new(format!("{ROOT}/unbound.d/sbin/unbound-control"))
-        .args(["-c", &format!("{ROOT}/unbound.conf"), "stats_noreset"])
-        .output()?;
-    if !output.status.success() {
-        return Err("unbound-control failed, is remote-control enabled?".into());
+/// Runs a command and returns what it prints. Always waits for its end, and
+/// ends it if it takes too long: Unbound is process 1 of the container, and
+/// doesn't clean up processes that are left behind.
+fn output_within(limit: Duration, command: &mut Command) -> Result<String, Box<dyn Error>> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdout = child.stdout.take().ok_or("no output")?;
+    let reader = thread::spawn(move || {
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).map(|_| text)
+    });
+
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if start.elapsed() > limit {
+            child.kill()?;
+            child.wait()?;
+            return Err("it takes too long".into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    if !status.success() {
+        return Err(format!("it failed with {status}").into());
     }
-    let stats = one_line(&String::from_utf8(output.stdout)?);
-    fs::write(format!("{ROOT}/log.d/unbound-stats.log"), stats)?;
+    Ok(reader.join().map_err(|_| "cannot read the output")??)
+}
+
+fn write_stats() -> Result<(), Box<dyn Error>> {
+    let stats = output_within(
+        Duration::from_secs(5),
+        Command::new(format!("{ROOT}/unbound.d/sbin/unbound-control")).args([
+            "-c",
+            &format!("{ROOT}/unbound.conf"),
+            "stats_noreset",
+        ]),
+    )
+    .map_err(|error| format!("unbound-control: {error}. Is remote-control enabled?"))?;
+    fs::write(format!("{ROOT}/log.d/unbound-stats.log"), one_line(&stats))?;
     Ok(())
 }
 
@@ -166,6 +201,19 @@ mod tests {
         let stats = "thread0.num.queries=1\ntotal.num.queries=2\n\
                      histogram.000000.000000.to.000000.000001=0\ntime.up=3.5\n";
         assert_eq!(one_line(stats), "total.num.queries=2,time.up=3.5\n");
+    }
+
+    #[test]
+    fn commands_end_in_time() {
+        let second = Duration::from_secs(1);
+        let output = output_within(second, Command::new("echo").arg("hello"));
+        assert_eq!(output.unwrap(), "hello\n");
+        assert!(output_within(second, &mut Command::new("false")).is_err());
+
+        let start = Instant::now();
+        let error = output_within(second, Command::new("sleep").arg("60")).unwrap_err();
+        assert_eq!(error.to_string(), "it takes too long");
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

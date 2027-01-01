@@ -51,6 +51,25 @@ owned_by() {
     ! grep -v " $1/$2 " "$conf/list" || fail "iana.d does not belong to $1:$2"
 }
 
+# only_process NAME: Unbound replaces the startup program, and nothing stays
+# behind, such as the processes of health checks.
+only_process() {
+    docker top "$name" -eo pid,stat,comm | tail -n +2 >"$conf/list"
+    [ "$(awk '{print $3}' "$conf/list")" = "$1" ] || {
+        cat "$conf/list" >&2
+        fail "$1 is not the only process"
+    }
+}
+
+# stops EXIT_CODE: Docker ends the container by force after 10 seconds.
+stops() {
+    before=$(date +%s)
+    docker stop -t 10 "$name" >/dev/null
+    [ $(($(date +%s) - before)) -lt 5 ] || fail "the container does not stop by itself"
+    code=$(docker inspect -f '{{.State.ExitCode}}' "$name")
+    [ "$code" = "$1" ] || fail "the container stopped with exit code $code, expected $1"
+}
+
 start "default settings"
 runs_as 1000 1000
 owned_by 1000 1000
@@ -127,6 +146,23 @@ query custom.test A | grep -q '192\.0\.2\.1' || fail "mounted configuration was 
 docker exec -e ENABLE_STATS=true "$name" "$healthcheck" || fail "healthcheck with statistics"
 docker cp "$name:/usr/local/unbound/log.d/unbound-stats.log" - | tar -xO |
     grep -q '^total\.num\.queries=[0-9]*,' || fail "statistics"
+
+only_process unbound
+
+echo "== stop"
+stops 0
+
+echo "== stop during the update of the root key"
+# The update waits for data from this pipe, which never comes.
+mkfifo -m 666 "$conf/root.key"
+docker rm -f "$name" >/dev/null
+docker run -d --name "$name" -v "$conf/root.key:/usr/local/unbound/iana.d/root.key" "$image" >/dev/null
+for _ in $(seq 20); do
+    docker top "$name" -eo pid,comm | grep -q unbound-anchor && break
+    sleep 0.5
+done
+docker top "$name" -eo pid,comm | grep -q unbound-anchor || fail "the update does not wait"
+stops 143
 
 echo "== invalid UNBOUND_UID"
 if docker run --rm -e UNBOUND_UID=root "$image"; then

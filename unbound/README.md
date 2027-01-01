@@ -61,6 +61,8 @@ The normal image has no shell, package manager or DNS client, so
   publishes no 32-bit packages.
 - **Libraries:** OpenSSL and the other libraries are Chainguard's packages.
   OpenSSL is 4.0, where upstream compiles its own 3.6.
+- **One process:** the startup program turns into Unbound, which is then process
+  1 and the only process. Upstream keeps `tini` running as root.
 - **No shell:** two small Rust programs in `start/` replace the startup and
   health check scripts. They read the same variables and configuration.
 - **Health check:** built into the image, so Compose needs no `healthcheck`. If
@@ -108,8 +110,9 @@ ONLINE=1 unbound/test.sh unbound:debug unbound:debug
 
 The programs in `start/` follow the Rust rules of
 [log-sentry](https://github.com/tastyfrankfurt/log-sentry): no `unsafe`, no
-`unwrap`, `expect` or `panic!` outside tests, and no silenced lints. They use
-only the standard library. To check them:
+`unwrap`, `expect` or `panic!` outside tests, and no silenced lints. Their
+only dependency is `signal-hook`, because the standard library can't handle
+signals. To check them:
 
 ```sh
 cd unbound/start
