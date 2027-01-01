@@ -67,6 +67,11 @@ wait_healthy "$custom"
 
 echo "$image: $(docker exec "$default" grep -c ^P: /usr/lib/apk/db/installed) packages, $(docker exec "$default" du -sxm / 2>/dev/null | cut -f1) MB unpacked"
 
+echo "Largest packages (MB):"
+docker exec "$default" awk -F: '$1 == "P" { name = $2 } $1 == "I" { printf "%6.1f %s\n", $2 / 1048576, name }' \
+    /usr/lib/apk/db/installed | sort -rn | head -n 25
+docker exec "$default" bash -c 'find / -xdev -type f -size +1000k -printf "%s %p\n" 2>/dev/null || find / -xdev -type f -size +1000k -exec ls -l {} +' | sort -k5 -rn | head -40
+
 echo "--- default settings"
 check "resolves a normal domain" in_default 'dig +short @127.0.0.1 example.com | grep -E "^[0-9.]+$"'
 check "blocks a domain from the default blocklist" in_default '[ "$(dig +short @127.0.0.1 doubleclick.net)" = 0.0.0.0 ]'
@@ -96,6 +101,7 @@ check "pihole commands find all their tools" in_default '
     ! grep -iE "command not found|: not found|unrecognized option|invalid option" /tmp/commands.log'
 check "no missing tools at startup" bash -c "! docker logs $default 2>&1 | grep -iE 'command not found|: not found|unrecognized option|invalid option'"
 
+echo DIAG; in_default 'head -c 1500 /tmp/commands.log; grep -niE "lscpu|not found|no such|tricorder|locale" /tmp/commands.log | head -40; wc /tmp/commands.log; tail -50 /tmp/commands.log'; echo ENDDIAG
 echo "--- custom settings"
 check "PIHOLE_UID and PIHOLE_GID are applied" in_custom '[ "$(id -u pihole):$(id -g pihole)" = 456:457 ]'
 check "FTLCONF_ variables are applied" in_custom 'pihole-FTL --config -q dns.upstreams | grep 9.9.9.9'
