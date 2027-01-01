@@ -1,0 +1,88 @@
+diff --git a/src/bash_functions.sh b/src/bash_functions.sh
+index 28c15f1..b8f1aa1 100644
+--- a/src/bash_functions.sh
++++ b/src/bash_functions.sh
+@@ -28,6 +28,17 @@ setFTLConfigValue() {
+     pihole-FTL --config "${1}" "${2}" >/dev/null
+ }
+ 
++# Stands in for usermod and groupmod, which would bring in PAM and setuid tools.
++# Replaces the number that follows the given start of a line in /etc/passwd or /etc/group
++set_id_in() {
++    if [[ ! "${2}" =~ ^[0-9]+$ ]]; then
++        echo "  [!] '${2}' is not a valid ID, keeping the current one"
++        return
++    fi
++    sed -i -E "s/^(${3})[0-9]+/\\1${2}/" "/etc/${1}"
++    chown pihole:pihole /home/pihole
++}
++
+ set_uid_gid() {
+ 
+     echo "  [i] Setting up user & group for the pihole user"
+@@ -38,7 +49,7 @@ set_uid_gid() {
+     if [ -n "${PIHOLE_UID}" ]; then
+         if [[ ${currentUid} -ne ${PIHOLE_UID} ]]; then
+             echo "  [i] Changing ID for user: pihole (${currentUid} => ${PIHOLE_UID})"
+-            usermod -o -u "${PIHOLE_UID}" pihole
++            set_id_in passwd "${PIHOLE_UID}" 'pihole:[^:]*:'
+         else
+             echo "  [i] ID for user pihole is already ${PIHOLE_UID}, no need to change"
+         fi
+@@ -52,7 +63,8 @@ set_uid_gid() {
+     if [ -n "${PIHOLE_GID}" ]; then
+         if [[ ${currentGid} -ne ${PIHOLE_GID} ]]; then
+             echo "  [i] Changing ID for group: pihole (${currentGid} => ${PIHOLE_GID})"
+-            groupmod -o -g "${PIHOLE_GID}" pihole
++            set_id_in group "${PIHOLE_GID}" 'pihole:[^:]*:'
++            set_id_in passwd "${PIHOLE_GID}" 'pihole:[^:]*:[0-9]+:'
+         else
+             echo "  [i] ID for group pihole is already ${PIHOLE_GID}, no need to change"
+         fi
+@@ -64,6 +76,11 @@ set_uid_gid() {
+ 
+ install_additional_packages() {
+     if [ -n "${ADDITIONAL_PACKAGES}" ]; then
++        if ! command -v apk >/dev/null; then
++            echo "  [!] ADDITIONAL_PACKAGES is ignored: this image has no package manager. Use its -debug version instead."
++            echo ""
++            return
++        fi
+         echo "  [i] Additional packages requested: ${ADDITIONAL_PACKAGES}"
+         echo "  [i] Fetching APK repository metadata."
+         if ! apk update; then
+@@ -80,18 +97,15 @@ install_additional_packages() {
+ }
+ 
+ start_cron() {
+-    echo "  [i] Starting crond for scheduled scripts. Randomizing times for gravity and update checker"
++    echo "  [i] Starting supercronic for scheduled scripts. Randomizing times for gravity and update checker"
+     # Randomize gravity update time
+     sed -i "s/59 1 /$((1 + RANDOM % 58)) $((3 + RANDOM % 2))/" /crontab.txt
+     # Randomize update checker time
+     sed -i "s/59 17/$((1 + RANDOM % 58)) $((12 + RANDOM % 8))/" /crontab.txt
+-    if ! /usr/bin/crontab /crontab.txt; then
+-        echo "  [!] Failed to install crontab - scheduled tasks (gravity, update checker) will not run"
+-    fi
+ 
+-    # Run crond in foreground, prefix each line from STDIN/STDOUT with the current date/time/timezone and
++    # Run supercronic in foreground, prefix each line from STDIN/STDOUT with the current date/time/timezone and
+     # write to PID 1 STDOUT (docker log)
+-    { /usr/sbin/crond -f -d 6 |& prefix-time.sh; } &
++    { /usr/bin/supercronic -passthrough-logs /crontab.txt |& prefix-time.sh; } &
+     echo ""
+ }
+ 
+diff --git a/src/start.sh b/src/start.sh
+index 29a166c..ecf5b48 100644
+--- a/src/start.sh
++++ b/src/start.sh
+@@ -116,7 +116,7 @@ stop() {
+         echo "  [i] Container stop requested..."
+         echo "  [i] pihole-FTL is running - Attempting to shut it down cleanly"
+         echo ""
+-        killall --signal 15 pihole-FTL
++        killall -15 pihole-FTL
+ 
+         wait $CAPSH_PID
+         FTL_EXIT_CODE=$?
