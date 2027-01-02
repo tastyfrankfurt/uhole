@@ -1,0 +1,72 @@
+name: Dependabot auto-merge
+
+# Merges a Dependabot pull request once every check on it has passed. This runs
+# each time one of the workflows below finishes, and the last one to finish
+# finds everything passed. A new workflow for pull requests must be added here.
+#
+# It uses the workflow from main and never runs code from the pull request.
+on:
+  workflow_run:
+    workflows:
+      - CodeQL
+      - Dockerfile scan
+      - Pi-hole image
+      - Unbound image
+      - Vector example
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  merge:
+    name: Merge
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge when every check has passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          skip() { echo "::notice::Not merging: $1"; exit 0; }
+
+          pr=$(gh api -X GET "$repo/pulls" -f state=open -f base=main \
+            -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" |
+            jq --arg sha "$SHA" '.[] | select(.head.sha == $sha and .user.login == "dependabot[bot]") | .number')
+          [ -n "$pr" ] || skip "no open Dependabot pull request has this commit."
+
+          others=$(gh api --paginate "$repo/pulls/$pr/commits?per_page=100" \
+            --jq '.[] | select(.author.login != "dependabot[bot]" or (.commit.verification.verified | not)) | .sha')
+          [ -z "$others" ] || skip "#$pr has commits that are not from Dependabot."
+
+          # Pull requests don't run the steps that publish images, so a new
+          # version of an action there is untested.
+          workflows=$(gh api --paginate "$repo/pulls/$pr/files?per_page=100" \
+            --jq '.[] | select(.filename | startswith(".github/")) | .filename')
+          [ -z "$workflows" ] || skip "#$pr changes workflows, which needs a person."
+
+          runs=$(gh api "$repo/actions/runs?head_sha=$SHA&event=pull_request&per_page=100" \
+            --jq '.workflow_runs[] | select(.status != "completed" or .conclusion != "success") | .name')
+          [ -z "$runs" ] || skip "#$pr still waits for, or failed: ${runs//$'\n'/, }."
+
+          checks=$(gh api --paginate "$repo/commits/$SHA/check-runs?per_page=100" \
+            --jq '.check_runs[] | select(.status != "completed" or (.conclusion | IN("success", "neutral", "skipped") | not)) | .name')
+          [ -z "$checks" ] || skip "#$pr still waits for, or failed: ${checks//$'\n'/, }."
+
+          # Refuses when the pull request has changed since the checks above.
+          gh api -X PUT "$repo/pulls/$pr/merge" -f sha="$SHA" -f merge_method=merge --jq .message

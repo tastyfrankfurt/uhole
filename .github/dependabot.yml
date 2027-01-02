@@ -1,4 +1,11 @@
 version: 2
+
+# Puts the base image updates of both images in one pull request.
+multi-ecosystem-groups:
+  base-images:
+    schedule:
+      interval: daily
+
 updates:
   # Actions used by the workflows in .github/workflows.
   - package-ecosystem: github-actions
@@ -15,8 +22,8 @@ updates:
     directories:
       - /unbound
       - /pihole
-    schedule:
-      interval: daily
+    patterns: ["*"]
+    multi-ecosystem-group: base-images
 
   # Rust crates of Unbound's startup programs. Minor and patch updates arrive
   # together; major ones separately.
