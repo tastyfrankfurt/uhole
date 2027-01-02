@@ -7,7 +7,7 @@
 ARG UNBOUND_VERSION=1.26.3
 # Counts the releases of this Unbound version. Raise it to release the same
 # version again, and set it back to 0 for a new version.
-ARG BUILD_NUMBER=0
+ARG BUILD_NUMBER=1
 
 FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:3371bb1e032be3728ed6c2d511e1304224e1ab491698b9fb931300801fa84e72 AS base
 
@@ -26,7 +26,7 @@ RUN apk add --no-cache build-base cargo-auditable rust
 WORKDIR /src
 COPY start/ ./
 # Puts the list of crates in the programs, for cargo audit and image scanners.
-RUN cargo auditable build --release --locked --offline
+RUN cargo auditable build --release --locked
 
 
 # checkov:skip=CKV_DOCKER_3:Starts as root only to apply UNBOUND_UID and UNBOUND_GID, then drops to them
@@ -112,7 +112,7 @@ RUN needed="$(readelf -d /out/usr/local/unbound/unbound.d/sbin/unbound \
   sed -i 's/=.*//' /rootfs/etc/apk/world && \
   # There is no shell in here to run the package manager's ldconfig hook.
   apk upgrade --no-cache --no-commit-hooks --root /rootfs && \
-  apk add --no-cache --no-commit-hooks --root /rootfs tini tzdata $needed && \
+  apk add --no-cache --no-commit-hooks --root /rootfs tzdata $needed && \
   ldconfig -r /rootfs
 
 COPY --from=start /src/target/release/entrypoint /src/target/release/healthcheck /tmp/start/
@@ -190,7 +190,8 @@ HEALTHCHECK --interval=60s --timeout=30s --start-period=15s --retries=5 \
   CMD ["/usr/local/unbound/sbin/healthcheck"]
 
 # Starts as root only to apply UNBOUND_UID and UNBOUND_GID, then drops to them.
-ENTRYPOINT ["/sbin/tini", "--", "/entrypoint"]
+# Unbound then replaces this program, and is the only process.
+ENTRYPOINT ["/entrypoint"]
 
 
 # The same image plus a shell, tools to look into DNS and network problems, and

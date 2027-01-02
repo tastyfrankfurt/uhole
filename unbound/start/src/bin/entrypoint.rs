@@ -1,5 +1,6 @@
 //! Starts Unbound. Run as root, it first gives Unbound's files to UNBOUND_UID
-//! and UNBOUND_GID and drops to them.
+//! and UNBOUND_GID and drops to them. It is process 1 of the container until
+//! Unbound replaces it.
 
 use std::env;
 use std::error::Error;
@@ -9,6 +10,11 @@ use std::os::unix::fs::{MetadataExt, lchown};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
+use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::flag::register_conditional_shutdown;
 
 const ROOT: &str = "/usr/local/unbound";
 
@@ -69,7 +75,19 @@ fn rename_ids(uid: u32, gid: u32) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes the program exit when the container is stopped. Linux ignores these
+/// signals for process 1 unless it handles them. Unbound has its own handlers
+/// once it has started.
+fn exit_when_stopped() -> io::Result<()> {
+    for signal in [SIGTERM, SIGINT] {
+        register_conditional_shutdown(signal, 128 + signal, Arc::new(AtomicBool::new(true)))?;
+    }
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
+    exit_when_stopped()?;
+
     let sbin = format!("{ROOT}/unbound.d/sbin");
     let mut anchor = Command::new(format!("{sbin}/unbound-anchor"));
     anchor.args(["-a", &format!("{ROOT}/iana.d/root.key")]);
