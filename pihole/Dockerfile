@@ -12,9 +12,9 @@
 ARG PIHOLE_VERSION=2026.12.0
 # Counts the releases of this Pi-hole version. Raise it to release the same
 # version again, and set it back to 0 for a new version.
-ARG BUILD_NUMBER=0
+ARG BUILD_NUMBER=1
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:74d536b01031e1db25591bbad60e580f3cd971931b0137514156327da6b1ab3b AS base
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b21adfae7b9dbb0d111b082ad484b38ec007d86b3bdc5b67b2bdeafbeebb82d1 AS base
 
 
 # checkov:skip=CKV_DOCKER_3:Starts as root like upstream, to set capabilities and run scheduled jobs; FTL runs as the pihole user

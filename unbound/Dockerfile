@@ -7,11 +7,11 @@
 ARG UNBOUND_VERSION=1.26.3
 # Counts the releases of this Unbound version. Raise it to release the same
 # version again, and set it back to 0 for a new version.
-ARG BUILD_NUMBER=1
+ARG BUILD_NUMBER=2
 
-FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:0a108c741a47b38a7c4d5ba28b7cbed0784c003f806a046c2ddd5ca6fdc9bde6 AS base
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:3371bb1e032be3728ed6c2d511e1304224e1ab491698b9fb931300801fa84e72 AS base
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:74d536b01031e1db25591bbad60e580f3cd971931b0137514156327da6b1ab3b AS wolfi
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b21adfae7b9dbb0d111b082ad484b38ec007d86b3bdc5b67b2bdeafbeebb82d1 AS wolfi
 
 # The base image pins its own packages to exact versions. Unpinning them lets
 # them move together with the packages installed on top.
