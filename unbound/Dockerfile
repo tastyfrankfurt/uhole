@@ -7,7 +7,7 @@
 ARG UNBOUND_VERSION=1.26.3
 # Counts the releases of this Unbound version. Raise it to release the same
 # version again, and set it back to 0 for a new version.
-ARG BUILD_NUMBER=1
+ARG BUILD_NUMBER=2
 
 FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:3371bb1e032be3728ed6c2d511e1304224e1ab491698b9fb931300801fa84e72 AS base
 
