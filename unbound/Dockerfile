@@ -9,7 +9,7 @@ ARG UNBOUND_VERSION=1.26.3
 # version again, and set it back to 0 for a new version.
 ARG BUILD_NUMBER=0
 
-FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:0a108c741a47b38a7c4d5ba28b7cbed0784c003f806a046c2ddd5ca6fdc9bde6 AS base
+FROM cgr.dev/chainguard/glibc-dynamic:latest@sha256:3371bb1e032be3728ed6c2d511e1304224e1ab491698b9fb931300801fa84e72 AS base
 
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:74d536b01031e1db25591bbad60e580f3cd971931b0137514156327da6b1ab3b AS wolfi
 
